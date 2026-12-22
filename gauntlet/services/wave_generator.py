@@ -183,7 +183,7 @@ class WaveGenerator:
             if has_ac_boon:
                 ac_val += 2
 
-            participant = CombatParticipant.objects.create(
+            CombatParticipant.objects.create(
                 combat_session=session,
                 character=hero.character,
                 participant_type='character',

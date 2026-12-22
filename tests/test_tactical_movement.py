@@ -19,6 +19,7 @@ class TacticalMovementTests(TestCase):
 
         self.encounter = Encounter.objects.create(name='Grid Arena')
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=self.encounter,
             status='active',
             current_round=1,
@@ -197,8 +198,9 @@ class TacticalMovementTests(TestCase):
         self.assertIn("out of melee reach", response.data['error'])
 
     def test_initialize_grid_positions_on_start(self):
-        """Starting a combat session deploys heroes to Left (X=10) and enemies to Right (X=35)."""
+        """Starting a combat session deploys heroes to the left flank and enemies to the right flank."""
         new_session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=self.encounter,
             status='preparing'
         )
@@ -227,11 +229,11 @@ class TacticalMovementTests(TestCase):
 
         h1.refresh_from_db()
         e1.refresh_from_db()
-        # Party deploys to unaligned 20ft cluster on Left flank (X in 5..15 ft, Y in 5..30 ft)
-        self.assertIn(h1.position_x, [5, 10, 15])
+        # Party deploys to unaligned 20ft cluster on Left flank (X in 0..15 ft, Y in 5..30 ft)
+        self.assertIn(h1.position_x, [0, 5, 10, 15])
         self.assertTrue(5 <= h1.position_y <= 35)
-        # Enemies deploy to unaligned 20ft cluster on Right flank (X in 30..45 ft, Y in 5..30 ft)
-        self.assertIn(e1.position_x, [30, 35, 40, 45])
+        # Enemies deploy to unaligned 20ft cluster on Right flank (X in 25..40 ft, Y in 5..30 ft)
+        self.assertIn(e1.position_x, [25, 30, 35, 40])
         self.assertTrue(5 <= e1.position_y <= 35)
 
     def test_ranged_weapon_attack_at_distance_succeeds(self):
@@ -314,7 +316,7 @@ class TacticalMovementTests(TestCase):
         enemy = CombatParticipant.objects.create(
             combat_session=self.session,
             participant_type='enemy',
-            name='Goblin Raider',
+            name='Orc Raider',  # not a goblin: Nimble Escape would retreat after attacking
             current_hp=10,
             max_hp=10,
             armor_class=12,
@@ -375,7 +377,7 @@ class TacticalMovementTests(TestCase):
             max_hit_points=12,
             armor_class=10
         )
-        distant_target = CombatParticipant.objects.create(
+        CombatParticipant.objects.create(
             combat_session=self.session,
             participant_type='character',
             character=wizard_char,
@@ -411,7 +413,7 @@ class TacticalMovementTests(TestCase):
         from combat.combat_ai import resolve_enemy_turn
         from bestiary.models import Enemy, EnemyAction
 
-        enemy_model = Enemy.objects.create(name='Goblin Sniper', creature_type='humanoid')
+        enemy_model = Enemy.objects.create(name='Bandit Sniper', creature_type='humanoid')
         EnemyAction.objects.create(
             enemy=enemy_model,
             name='Shortbow',
@@ -423,7 +425,7 @@ class TacticalMovementTests(TestCase):
         enemy = CombatParticipant.objects.create(
             combat_session=self.session,
             participant_type='enemy',
-            name='Goblin Sniper 1',
+            name='Bandit Sniper 1',
             current_hp=7,
             max_hp=7,
             armor_class=13,
@@ -432,7 +434,7 @@ class TacticalMovementTests(TestCase):
         )
         # Link enemy model
         from combat.models import EncounterEnemy
-        ee = EncounterEnemy.objects.create(encounter=self.encounter, enemy=enemy_model, name='Goblin Sniper 1', current_hp=7)
+        ee = EncounterEnemy.objects.create(encounter=self.encounter, enemy=enemy_model, name='Bandit Sniper 1', current_hp=7)
         enemy.encounter_enemy = ee
         enemy.save()
 

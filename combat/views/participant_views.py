@@ -6,10 +6,12 @@ hazard, condition, and concentration endpoints.
 """
 import logging
 
-from rest_framework import status, viewsets
+from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from combat.access import owned_by, sessions_for
 from combat.environmental_effects import calculate_movement_cost
 from combat.models import (
     CombatAction,
@@ -28,6 +30,29 @@ class CombatParticipantViewSet(viewsets.ModelViewSet):
     """API endpoint for managing combat participants"""
     queryset = CombatParticipant.objects.all()
     serializer_class = CombatParticipantSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return owned_by(super().get_queryset(), self.request.user, 'combat_session__created_by')
+
+    def _validate_links(self, serializer):
+        """Reject writes that would reach into a combat session the user does not own."""
+        data = serializer.validated_data
+        session = data.get('combat_session') or serializer.instance.combat_session
+        if not sessions_for(self.request.user).filter(pk=session.pk).exists():
+            raise ValidationError({"combat_session": "Combat session not found"})
+
+        grappler = data.get('grappled_by') or getattr(serializer.instance, 'grappled_by', None)
+        if grappler and grappler.combat_session_id != session.pk:
+            raise ValidationError({"grappled_by": "Grappler must be in the same combat session"})
+
+    def perform_create(self, serializer):
+        self._validate_links(serializer)
+        serializer.save()
+
+    def perform_update(self, serializer):
+        self._validate_links(serializer)
+        serializer.save()
     
     @action(detail=True, methods=['post'])
     def damage(self, request, pk=None):
@@ -281,6 +306,7 @@ class CombatParticipantViewSet(viewsets.ModelViewSet):
             damage_amount, _damage_breakdown = calculate_damage(damage_dice, 0, False)
             
             # Make saving throw if applicable
+            save_success = None
             if save_type and save_dc:
                 save_roll, _ = roll_d20()
                 ability_mod = participant.get_ability_modifier(save_type)
@@ -289,9 +315,10 @@ class CombatParticipantViewSet(viewsets.ModelViewSet):
                     prof = save_type.lower() in [s.lower() for s in participant.character.saving_throw_proficiencies]
                 aura_bon = getattr(participant, 'get_aura_of_protection_bonus', lambda: 0)()
                 magic_saves_bonus = participant.get_magic_item_bonuses().get('to_saves', 0) if hasattr(participant, 'get_magic_item_bonuses') else 0
-                save_total, _ = calculate_saving_throw(save_roll, ability_mod, proficiency_bonus, prof, other_modifiers=aura_bon + magic_saves_bonus)
+                save_total, _ = calculate_saving_throw(save_roll, ability_mod, participant.get_proficiency_bonus(), prof, other_modifiers=aura_bon + magic_saves_bonus)
+                save_success = save_total >= save_dc
                 
-                if save_total >= save_dc:
+                if save_success:
                     damage_amount = damage_amount // 2  # Half damage on successful save
             
             # Apply damage
@@ -310,7 +337,7 @@ class CombatParticipantViewSet(viewsets.ModelViewSet):
                 'hazard_type': hazard_type,
                 'damage': damage_amount,
                 'damage_type': damage_type_name,
-                'save_success': save_total >= save_dc if save_type else None,
+                'save_success': save_success,
             })
         
         serializer = self.get_serializer(participant)

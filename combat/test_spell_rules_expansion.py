@@ -21,7 +21,6 @@ from django.contrib.auth import get_user_model
 from characters.models import Character, CharacterClass, CharacterStats, CharacterSpell, CharacterRace
 from bestiary.models import Enemy, EnemyStats, Condition
 from combat.models import CombatSession, CombatParticipant
-from combat.spell_rules import is_buff_spell, get_spell_rule, apply_buff_to_target
 
 User = get_user_model()
 
@@ -113,6 +112,7 @@ class SpellRulesExpansionTests(TestCase):
 
         # Combat Session
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             status='active',
             current_round=1,
             current_turn_index=0,

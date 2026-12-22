@@ -65,7 +65,7 @@ class RacialFeaturesCombatTests(TestCase):
         # Medium hostile enemy at (5, 0)
         enemy = Enemy.objects.create(name='Orc Warrior', hp=15, ac=13, size='Medium')
         EnemyStats.objects.create(enemy=enemy, strength=16, dexterity=12, constitution=14, hit_points=15, armor_class=13)
-        enemy_p = CombatParticipant.objects.create(
+        CombatParticipant.objects.create(
             combat_session=self.session,
             participant_type='enemy',
             name='Orc Warrior',

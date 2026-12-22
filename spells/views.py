@@ -5,6 +5,7 @@ from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from core.permissions import IsStaffOrReadOnly
 from core.throttles import SpellLookupThrottle
 
 from .models import Spell
@@ -22,6 +23,7 @@ class SpellViewSet(viewsets.ModelViewSet):
     """
     queryset = Spell.objects.all().prefetch_related('classes', 'damage_progression')
     serializer_class = SpellSerializer
+    permission_classes = [IsStaffOrReadOnly]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['name', 'description']
     ordering_fields = ['level', 'name', 'school']

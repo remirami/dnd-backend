@@ -7,6 +7,7 @@ Covers:
 - Phase 4: Enemy Action Range & Reach Enforcement
 - Phase 5: Spell Rules (Healing undead restrictions, post-effects riders)
 """
+from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -30,6 +31,8 @@ from combat.spell_rules import apply_spell_post_effects, can_heal_target
 class FiveERulesEngineTests(TestCase):
     def setUp(self):
         self.client = APIClient()
+        self.user = User.objects.create_user(username='combat_tester', password='password123')
+        self.client.force_authenticate(user=self.user)
 
         # Damage types
         self.fire_dt, _ = DamageType.objects.get_or_create(name="Fire")
@@ -158,6 +161,7 @@ class FiveERulesEngineTests(TestCase):
         # Combat session
         self.encounter = Encounter.objects.create(name="Rules Test Encounter")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=self.encounter,
             status='active',
             current_round=1,

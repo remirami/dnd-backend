@@ -9,7 +9,7 @@ from combat.models import CombatParticipant, CombatSession
 class ConditionMechanicsCombatTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='condition_tester', password='password123')
-        self.session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        self.session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
 
         # Conditions
         self.incapacitated, _ = Condition.objects.get_or_create(name='incapacitated')
@@ -56,13 +56,13 @@ class ConditionMechanicsCombatTests(TestCase):
 
     def test_incapacitated_character_cannot_attack(self):
         """An incapacitated character should receive HTTP 400 when attempting an attack."""
-        from rest_framework.test import APIRequestFactory
+        from core.testing import AuthenticatedRequestFactory
         from combat.views.session_views import CombatSessionViewSet
 
         self.hero_p.conditions.add(self.incapacitated)
         self.assertTrue(self.hero_p.is_incapacitated())
 
-        factory = APIRequestFactory()
+        factory = AuthenticatedRequestFactory(self.user)
         request = factory.post(
             f'/api/combat/sessions/{self.session.id}/attack/',
             {
@@ -79,14 +79,14 @@ class ConditionMechanicsCombatTests(TestCase):
 
     def test_stunned_character_cannot_attack(self):
         """A stunned character is incapacitated and cannot attack."""
-        from rest_framework.test import APIRequestFactory
+        from core.testing import AuthenticatedRequestFactory
         from combat.views.session_views import CombatSessionViewSet
 
         self.hero_p.conditions.add(self.stunned)
         self.assertTrue(self.hero_p.is_incapacitated())
         self.assertEqual(self.hero_p.get_incapacitating_condition(), 'Stunned')
 
-        factory = APIRequestFactory()
+        factory = AuthenticatedRequestFactory(self.user)
         request = factory.post(
             f'/api/combat/sessions/{self.session.id}/attack/',
             {
@@ -115,13 +115,13 @@ class ConditionMechanicsCombatTests(TestCase):
 
     def test_auto_critical_on_paralyzed_target(self):
         """Melee attacks that hit a paralyzed target become critical hits."""
-        from rest_framework.test import APIRequestFactory
+        from core.testing import AuthenticatedRequestFactory
         from combat.views.session_views import CombatSessionViewSet
         import unittest.mock as mock
 
         self.goblin_p.conditions.add(self.paralyzed)
 
-        factory = APIRequestFactory()
+        factory = AuthenticatedRequestFactory(self.user)
         request = factory.post(
             f'/api/combat/sessions/{self.session.id}/attack/',
             {
@@ -141,10 +141,10 @@ class ConditionMechanicsCombatTests(TestCase):
 
     def test_client_cannot_arbitrarily_claim_advantage(self):
         """Passing advantage=True without conditions or dm_override must be ignored."""
-        from rest_framework.test import APIRequestFactory
+        from core.testing import AuthenticatedRequestFactory
         from combat.views.session_views import CombatSessionViewSet
 
-        factory = APIRequestFactory()
+        factory = AuthenticatedRequestFactory(self.user)
         request = factory.post(
             f'/api/combat/sessions/{self.session.id}/attack/',
             {
@@ -161,10 +161,10 @@ class ConditionMechanicsCombatTests(TestCase):
 
     def test_dm_override_allows_manual_advantage(self):
         """In test mode with dm_override=True, manual advantage is respected."""
-        from rest_framework.test import APIRequestFactory
+        from core.testing import AuthenticatedRequestFactory
         from combat.views.session_views import CombatSessionViewSet
 
-        factory = APIRequestFactory()
+        factory = AuthenticatedRequestFactory(self.user)
         request = factory.post(
             f'/api/combat/sessions/{self.session.id}/attack/',
             {
@@ -182,11 +182,11 @@ class ConditionMechanicsCombatTests(TestCase):
 
     def test_prone_target_grants_melee_advantage(self):
         """Attacking a prone target with a melee attack automatically grants advantage."""
-        from rest_framework.test import APIRequestFactory
+        from core.testing import AuthenticatedRequestFactory
         from combat.views.session_views import CombatSessionViewSet
 
         self.goblin_p.conditions.add(self.prone)
-        factory = APIRequestFactory()
+        factory = AuthenticatedRequestFactory(self.user)
         request = factory.post(
             f'/api/combat/sessions/{self.session.id}/attack/',
             {

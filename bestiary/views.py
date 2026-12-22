@@ -2,12 +2,17 @@ import os
 import random as python_random
 import tempfile
 
+from django.contrib.admin.views.decorators import staff_member_required
 from django.db.models import Q
 from django.shortcuts import render
 from rest_framework import status, viewsets
+from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
+from rest_framework_simplejwt.authentication import JWTAuthentication
+
+from core.permissions import IsStaffOrReadOnly
 
 from .management.commands.import_monsters import Command as ImportCommand
 from .models import Enemy, Language
@@ -22,6 +27,9 @@ class LanguageViewSet(viewsets.ReadOnlyModelViewSet):
 
 class EnemyViewSet(viewsets.ModelViewSet):
     serializer_class = EnemySerializer
+    # Session login lets staff use the import page after signing in to /admin/
+    authentication_classes = [JWTAuthentication, SessionAuthentication]
+    permission_classes = [IsStaffOrReadOnly]
     parser_classes = [MultiPartParser, FormParser]
 
     def get_serializer_class(self):
@@ -252,6 +260,7 @@ class EnemyViewSet(viewsets.ModelViewSet):
         )
 
 
+@staff_member_required
 def import_monsters_view(request):
     """Web interface for monster imports"""
     return render(request, 'bestiary/import_monsters.html')

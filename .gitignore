@@ -10,6 +10,9 @@ media/
 
 # Environment variables
 .env
+.env.*
+!.env.example
+!.env.*.example
 .venv
 env/
 venv/

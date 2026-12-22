@@ -8,29 +8,18 @@ from django.test import TestCase
 from django.contrib.auth.models import User
 from rest_framework.test import APIRequestFactory
 
-from bestiary.models import Condition
 from characters.models import Character, CharacterClass, CharacterRace, CharacterStats
-from combat.models import CombatParticipant, CombatSession, ParticipantPosition, EnvironmentalEffect
-from combat.views.session_views import CombatSessionViewSet
-from combat.views.reaction_views import CombatReactionMixin
+from combat.models import CombatParticipant, CombatSession, ParticipantPosition
 from combat.feats_and_invocations import (
-    has_feat,
-    has_eldritch_invocation,
-    has_sentinel,
     check_sentinel_provocation,
     apply_sentinel_opportunity_hit,
-    has_sharpshooter,
     resolve_sharpshooter_cover,
     resolve_sharpshooter_range,
-    has_great_weapon_master,
     apply_power_attack_modifiers,
     trigger_gwm_bonus_attack,
-    has_polearm_master,
     check_polearm_entry_provocation,
-    has_war_caster,
     apply_agonizing_blast_bonus,
     apply_repelling_blast_push,
-    has_devils_sight,
 )
 from combat.environmental_effects import get_lighting_attack_modifier, can_see_target
 
@@ -221,7 +210,7 @@ class FeatsAndInvocationsTests(TestCase):
 
     def test_warlock_devils_sight_in_magical_darkness(self):
         """Devil's Sight: allows seeing in magical darkness without disadvantage."""
-        warlock = self._create_participant('ShadowWarlock', self.warlock_class, feature_uses={'has_devils_sight': True})
+        self._create_participant('ShadowWarlock', self.warlock_class, feature_uses={'has_devils_sight': True})
 
         # Non-warlock gets disadvantage in magical darkness
         self.assertEqual(get_lighting_attack_modifier('magical_darkness', has_darkvision=True, has_devils_sight=False), 'disadvantage')

@@ -6,7 +6,7 @@ Ruleset: 2024 SRD 5.2 Rules (Cumulative Levels 1-10)
 from unittest import mock
 from django.contrib.auth import get_user_model
 from django.test import TestCase
-from rest_framework.test import APIRequestFactory
+from core.testing import AuthenticatedRequestFactory
 
 from bestiary.models import Condition, Enemy, EnemyStats
 from characters.models import Character, CharacterClass, CharacterRace, CharacterBackground, CharacterStats
@@ -23,7 +23,7 @@ User = get_user_model()
 class CumulativeExhaustionEngineTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='exhaustion_tester', password='password123')
-        self.factory = APIRequestFactory()
+        self.factory = AuthenticatedRequestFactory(self.user)
 
         # Seed exhaustion condition
         self.exhaustion_cond, _ = Condition.objects.get_or_create(
@@ -60,7 +60,7 @@ class CumulativeExhaustionEngineTests(TestCase):
         )
 
         # Combat session & participants
-        self.session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        self.session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
         self.hero_p = CombatParticipant.objects.create(
             combat_session=self.session,
             participant_type='character',

@@ -3,7 +3,6 @@ Automated seeder command for SRD 5.2 5e SRD monsters from Open5e API v1.
 Parses stats, actions, recharge mechanics, multiattack, traits, resistances, and saving throws
 into relational models while ensuring full backwards compatibility.
 """
-import re
 import urllib.request
 import json
 from django.core.management.base import BaseCommand
@@ -17,14 +16,10 @@ from bestiary.models import (
     EnemyAction,
     EnemyActionDamage,
     EnemyAttack,
-    EnemyConditionImmunity,
-    EnemyLanguage,
     EnemyLegendaryAction,
     EnemyMultiattack,
-    EnemyResistance,
     EnemyStats,
     EnemyTrait,
-    Language,
 )
 from bestiary.parsers.action_parser import (
     parse_action,

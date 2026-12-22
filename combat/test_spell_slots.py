@@ -94,6 +94,7 @@ class EnemySpellSlotEnforcementTests(TestCase):
         
         # Create combat session
         self.combat = CombatSession.objects.create(
+            created_by=self.user,
             encounter=self.encounter,
             status='active',
             current_round=1

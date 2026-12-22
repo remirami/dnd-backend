@@ -124,7 +124,7 @@ class MagicItemMechanicsTests(TestCase):
 
     def setUp(self):
         from django.contrib.auth import get_user_model
-        from characters.models import Character, CharacterClass, CharacterRace, CharacterStats, CharacterItem
+        from characters.models import Character, CharacterClass, CharacterRace, CharacterStats
         from items.models import MagicItem, ItemCategory
 
         User = get_user_model()
@@ -178,7 +178,6 @@ class MagicItemMechanicsTests(TestCase):
         )
 
     def test_unattuned_item_does_not_grant_ac_bonus(self):
-        from characters.models import CharacterItem
         from characters.inventory_management import equip_item, recalculate_armor_class
 
         equip_item(self.character, self.ring_protection, slot='ring')

@@ -1,6 +1,6 @@
 from django.contrib.auth.models import User
 from django.test import TestCase
-from rest_framework.test import APIRequestFactory
+from core.testing import AuthenticatedRequestFactory
 
 from bestiary.models import Condition, Enemy, EnemyStats
 from characters.models import Character, CharacterClass, CharacterRace, CharacterStats
@@ -10,9 +10,9 @@ from combat.views.session_views import CombatSessionViewSet
 
 class DyingMechanicsTests(TestCase):
     def setUp(self):
-        self.factory = APIRequestFactory()
         self.user = User.objects.create_user(username='dying_tester', password='password123')
-        self.session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        self.factory = AuthenticatedRequestFactory(self.user)
+        self.session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
 
         # Conditions
         self.unconscious, _ = Condition.objects.get_or_create(name='unconscious')

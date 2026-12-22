@@ -42,6 +42,7 @@ class DamageTests(TestCase):
         # Create combat
         encounter = Encounter.objects.create(name="Test Combat")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active'
         )
@@ -126,6 +127,7 @@ class HealTests(TestCase):
         # Create combat
         encounter = Encounter.objects.create(name="Test Combat")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active'
         )
@@ -204,6 +206,7 @@ class ConditionTests(TestCase):
         # Create combat
         encounter = Encounter.objects.create(name="Test Combat")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active'
         )

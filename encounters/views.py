@@ -1,6 +1,8 @@
-from rest_framework import status, viewsets
+from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+
+from core.permissions import OwnedParentMixin
 
 from .models import BiomeEncounterWeight, Encounter, EncounterEnemy, EncounterTheme
 from .serializers import EncounterEnemySerializer, EncounterSerializer, EncounterThemeSerializer
@@ -11,6 +13,16 @@ class EncounterViewSet(viewsets.ModelViewSet):
     """API endpoint for managing encounters."""
     queryset = Encounter.objects.all().order_by('-created_at')
     serializer_class = EncounterSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.request.user.is_staff:
+            return queryset
+        return queryset.filter(created_by=self.request.user)
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
 
     @action(detail=False, methods=['post'], url_path='generate')
     def generate_encounter(self, request):
@@ -96,6 +108,9 @@ class EncounterViewSet(viewsets.ModelViewSet):
                 allow_chaotic=allow_chaotic
             )
         
+        encounter.created_by = request.user
+        encounter.save(update_fields=['created_by'])
+
         # Serialize and return
         serializer = self.get_serializer(encounter)
         return Response({
@@ -173,9 +188,17 @@ class EncounterThemeViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(biomes)
 
 
-class EncounterEnemyViewSet(viewsets.ModelViewSet):
+class EncounterEnemyViewSet(OwnedParentMixin, viewsets.ModelViewSet):
     queryset = EncounterEnemy.objects.all()
     serializer_class = EncounterEnemySerializer
+    owned_parents = {'encounter': 'created_by'}
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.request.user.is_staff:
+            return queryset
+        return queryset.filter(encounter__created_by=self.request.user)
 
     @action(detail=True, methods=['post'])
     def damage(self, request, pk=None):

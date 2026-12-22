@@ -1,9 +1,10 @@
 from django.db import transaction
-from rest_framework import status, viewsets
+from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from campaigns.models import CampaignCharacter
+from core.permissions import OwnedParentMixin
 
 from .models import MerchantEncounter, MerchantInventoryItem, MerchantTransaction
 from .serializers import (
@@ -14,7 +15,7 @@ from .serializers import (
 )
 
 
-class MerchantViewSet(viewsets.ModelViewSet):
+class MerchantViewSet(OwnedParentMixin, viewsets.ModelViewSet):
     """
     API endpoint for managing merchants.
     
@@ -22,10 +23,12 @@ class MerchantViewSet(viewsets.ModelViewSet):
     """
     queryset = MerchantEncounter.objects.all().prefetch_related('inventory', 'inventory__item')
     serializer_class = MerchantEncounterSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    owned_parents = {'campaign': 'owner'}
     
     def get_queryset(self):
-        """Filter merchants by campaign if specified"""
-        queryset = super().get_queryset()
+        """Merchants in the user's own campaigns, optionally for one campaign"""
+        queryset = super().get_queryset().filter(campaign__owner=self.request.user)
         
         campaign_id = self.request.query_params.get('campaign')
         if campaign_id:

@@ -166,6 +166,7 @@
         <div id="status" class="status"></div>
     </div>
 
+    {% csrf_token %}
     <script>
         function showStatus(message, type) {
             const status = document.getElementById('status');

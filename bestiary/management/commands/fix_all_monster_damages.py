@@ -14,18 +14,14 @@ from bestiary.models import (
     Condition,
     DamageType,
     Enemy,
-    EnemyAbility,
     EnemyAction,
     EnemyActionDamage,
     EnemyAttack,
     EnemyMultiattack,
-    EnemyStats,
-    EnemyTrait,
 )
 from bestiary.parsers.action_parser import (
     parse_action,
     parse_multiattack,
-    parse_trait,
 )
 
 

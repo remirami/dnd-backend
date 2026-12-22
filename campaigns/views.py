@@ -4,10 +4,14 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from characters.models import Character
+from combat.access import sessions_for
 from combat.models import CombatSession
+from core.permissions import OwnedParentMixin
+from encounters.access import usable_encounters
 from encounters.models import Encounter
 
 from .models import (
@@ -320,7 +324,7 @@ class CampaignViewSet(viewsets.ModelViewSet):
             )
         
         try:
-            encounter = Encounter.objects.get(pk=encounter_id)
+            encounter = usable_encounters(request.user).get(pk=encounter_id)
         except Encounter.DoesNotExist:
             return Response(
                 {"error": "Encounter not found"},
@@ -412,7 +416,7 @@ class CampaignViewSet(viewsets.ModelViewSet):
         combat_session = None
         if combat_session_id:
             try:
-                combat_session = CombatSession.objects.get(pk=combat_session_id)
+                combat_session = sessions_for(request.user).get(pk=combat_session_id)
             except CombatSession.DoesNotExist:
                 return Response(
                     {"error": "Combat session not found"},
@@ -1500,9 +1504,10 @@ class CampaignViewSet(viewsets.ModelViewSet):
 
 
 
-class CampaignCharacterViewSet(viewsets.ModelViewSet):
+class CampaignCharacterViewSet(OwnedParentMixin, viewsets.ModelViewSet):
     """API endpoint for managing campaign characters"""
     serializer_class = CampaignCharacterSerializer
+    owned_parents = {'campaign': 'owner'}
     permission_classes = [permissions.IsAuthenticated]
     
     def get_queryset(self):
@@ -1512,6 +1517,14 @@ class CampaignCharacterViewSet(viewsets.ModelViewSet):
         if campaign_id:
             queryset = queryset.filter(campaign_id=campaign_id, campaign__owner=self.request.user)
         return queryset
+
+    def check_owned_parents(self, serializer):
+        super().check_owned_parents(serializer)
+        character_id = serializer.validated_data.get('character_id')
+        if character_id is not None and not Character.objects.filter(
+            pk=character_id, user=self.request.user
+        ).exists():
+            raise ValidationError({'character_id': "Not found"})
 
 
 class CampaignEncounterViewSet(viewsets.ReadOnlyModelViewSet):

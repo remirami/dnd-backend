@@ -1,6 +1,6 @@
 from django.test import TestCase
 from django.contrib.auth.models import User
-from rest_framework.test import APIRequestFactory
+from core.testing import AuthenticatedRequestFactory
 import unittest.mock as mock
 
 from bestiary.models import Enemy, EnemyStats, Condition
@@ -117,8 +117,6 @@ class SpellCategoryHarnessMixin:
             target_p.current_hp = target_p.max_hp
             target_p.save(update_fields=['current_hp'])
 
-        hp_before = target_p.current_hp
-
         # Force save failure (d20 = 1) or save success (d20 = 20)
         save_d20 = 1 if target_fails else 20
         with mock.patch('random.randint', side_effect=lambda a, b: save_d20 if b == 20 else 4):
@@ -171,9 +169,9 @@ class SpellCategoriesCombatTests(TestCase, SpellCategoryHarnessMixin):
     """
 
     def setUp(self):
-        self.factory = APIRequestFactory()
         self.user = User.objects.create_user(username='spell_tester', password='password123')
-        self.session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        self.factory = AuthenticatedRequestFactory(self.user)
+        self.session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
 
         # Wizard Caster (Int 18 -> +4 mod, DC 14, Attack bonus +6)
         self.wizard_class = CharacterClass.objects.create(name='wizard', hit_dice='d6', primary_ability='INT')
@@ -252,7 +250,7 @@ class SpellCategoriesCombatTests(TestCase, SpellCategoryHarnessMixin):
         self.target_p.position_x = 5
         self.target_p.save(update_fields=['position_x'])
 
-        data = self.assert_spell_attack_hit(
+        self.assert_spell_attack_hit(
             self.session, self.caster_p, self.target_p,
             spell_name='Vampiric Touch',
             spell_level=3,

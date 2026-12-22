@@ -57,6 +57,7 @@ class OpportunityAttackTests(TestCase):
         # Create combat
         encounter = Encounter.objects.create(name="Combat")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active'
         )
@@ -176,6 +177,7 @@ class ReactionTests(TestCase):
         # Create combat
         encounter = Encounter.objects.create(name="Test")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active'
         )
@@ -261,6 +263,7 @@ class EnvironmentalEffectsTests(TestCase):
         # Create combat
         encounter = Encounter.objects.create(name="Test Combat")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active'
         )
@@ -353,6 +356,7 @@ class ParticipantPositionTests(TestCase):
         # Create combat
         encounter = Encounter.objects.create(name="Test Combat")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active'
         )

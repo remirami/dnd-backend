@@ -1,3 +1,4 @@
+from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -201,6 +202,8 @@ class CombatAPITests(TestCase):
     
     def setUp(self):
         self.client = APIClient()
+        self.user = User.objects.create_user(username='combat_tester', password='password123')
+        self.client.force_authenticate(user=self.user)
         
         # Create reference data - wizard for spell casting
         self.character_class = CharacterClass.objects.create(
@@ -266,6 +269,7 @@ class CombatAPITests(TestCase):
         
         # Create combat session
         self.combat_session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=self.encounter,
             status='preparing'
         )
@@ -765,7 +769,7 @@ class CombatItemAndFeatureTests(TestCase):
             description='Pool of healing power.'
         )
 
-        self.session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        self.session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
         self.paladin_part = CombatParticipant.objects.create(
             combat_session=self.session,
             participant_type='character',
@@ -847,7 +851,9 @@ class AoESpellCombatTests(TestCase):
 
     def setUp(self):
         self.client = APIClient()
-        self.session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        self.user = User.objects.create_user(username='combat_tester', password='password123')
+        self.client.force_authenticate(user=self.user)
+        self.session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
         self.wizard_class = CharacterClass.objects.create(name='wizard', hit_dice='d6', primary_ability='INT')
         self.race = CharacterRace.objects.create(name='elf', speed=30)
         self.character = Character.objects.create(name='Mage', level=5, character_class=self.wizard_class, race=self.race)
@@ -958,7 +964,9 @@ class CantripScalingTests(TestCase):
 
     def setUp(self):
         self.client = APIClient()
-        self.session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        self.user = User.objects.create_user(username='combat_tester', password='password123')
+        self.client.force_authenticate(user=self.user)
+        self.session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
         self.warlock_class = CharacterClass.objects.create(name='warlock', hit_dice='d8', primary_ability='CHA')
         self.tiefling = CharacterRace.objects.create(name='tiefling', speed=30)
         
@@ -1207,6 +1215,7 @@ class SpellUpcastingTests(TestCase):
 
         self.encounter = Encounter.objects.create(name='Upcast Encounter', description='Upcast tests')
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=self.encounter,
             status='active',
             current_round=1,

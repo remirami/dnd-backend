@@ -23,27 +23,16 @@ from combat.subclasses import (
     activate_elemental_affinity_resistance,
     can_use_cutting_words,
     get_bardic_inspiration_die,
-    get_critical_threshold,
     get_draconic_ancestor_element,
     get_natural_recovery_limit,
     has_elemental_affinity_resistance,
     has_lands_stride,
     has_natures_ward,
-    is_champion,
-    is_draconic_sorcerer,
-    is_fiend_warlock,
-    is_hunter,
-    is_land_druid,
-    is_lore_bard,
-    is_open_hand_monk,
-    is_thief,
-    resolve_colossus_slayer,
     resolve_cutting_words,
     resolve_lands_aid,
     resolve_natural_recovery,
     resolve_open_hand_technique,
     resolve_peerless_skill,
-    resolve_wholeness_of_body,
     toggle_dragon_wings,
     trigger_dark_ones_blessing,
 )
@@ -98,6 +87,7 @@ class SubclassSpecializationTests(APITestCase):
         )
 
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             status='active',
             current_round=1,
             current_turn_index=0

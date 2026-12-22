@@ -11,6 +11,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from characters.models import Character
+from combat.access import usable_characters
 from combat.models import CombatParticipant, CombatSession
 
 logger = logging.getLogger('combat')
@@ -42,6 +43,7 @@ class CombatPracticeMixin:
         
         # Create practice session
         session = CombatSession.objects.create(
+            created_by=request.user,
             encounter=None,
             is_practice=True,
             status='preparing',
@@ -54,11 +56,7 @@ class CombatPracticeMixin:
         # Add characters
         for char_id in character_ids:
             try:
-                if request.user and request.user.is_authenticated and not request.user.is_staff:
-                    from django.db.models import Q
-                    character = Character.objects.filter(pk=char_id).filter(Q(user=request.user) | Q(user__isnull=True)).get()
-                else:
-                    character = Character.objects.get(pk=char_id)
+                character = usable_characters(Character.objects.all(), request.user).get(pk=char_id)
                 if not hasattr(character, 'stats'):
                     continue
                 
@@ -154,17 +152,17 @@ class CombatPracticeMixin:
             writer.writerow(['Round', 'Turn', 'Timestamp', 'Actor', 'Action Type', 'Target', 'Hit', 'Damage', 'Critical'])
             
             # Write actions
-            for action in session.actions.all().order_by('round_number', 'turn_number', 'created_at'):
+            for logged_action in session.actions.all().order_by('round_number', 'turn_number', 'created_at'):
                 writer.writerow([
-                    action.round_number,
-                    action.turn_number,
-                    action.created_at.isoformat(),
-                    action.actor.get_name(),
-                    action.get_action_type_display(),
-                    action.target.get_name() if action.target else '',
-                    'Yes' if action.hit else 'No' if action.hit is not None else '',
-                    action.damage_amount or 0,
-                    'Yes' if action.critical else 'No',
+                    logged_action.round_number,
+                    logged_action.turn_number,
+                    logged_action.created_at.isoformat(),
+                    logged_action.actor.get_name(),
+                    logged_action.get_action_type_display(),
+                    logged_action.target.get_name() if logged_action.target else '',
+                    'Yes' if logged_action.hit else 'No' if logged_action.hit is not None else '',
+                    logged_action.damage_amount or 0,
+                    'Yes' if logged_action.critical else 'No',
                 ])
             
             return response

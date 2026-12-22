@@ -9,24 +9,23 @@ Covers:
 - Spell objects excluded from standalone initiative turns
 """
 
-from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.test import TestCase
-from rest_framework.test import APIRequestFactory
+from core.testing import AuthenticatedRequestFactory
 
 from bestiary.models import Enemy, EnemyStats
 from characters.models import Character, CharacterClass, CharacterRace, CharacterSpell, CharacterStats
-from combat.models import CombatAction, CombatParticipant, CombatSession
-from combat.summoning import is_summoning_spell, spawn_summon, command_summon_action
+from combat.models import CombatParticipant, CombatSession
+from combat.summoning import is_summoning_spell, spawn_summon
 from combat.views.session_views import CombatSessionViewSet
 from spells.models import Spell
 
 
 class SummoningEngineTests(TestCase):
     def setUp(self):
-        self.factory = APIRequestFactory()
         self.user = User.objects.create_user(username='summon_tester', password='password123')
-        self.session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        self.factory = AuthenticatedRequestFactory(self.user)
+        self.session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
 
         # Classes & Race
         self.cleric_class, _ = CharacterClass.objects.get_or_create(name='cleric', defaults={'hit_dice': 'd8', 'primary_ability': 'WIS'})

@@ -9,7 +9,7 @@ from combat.models import CombatParticipant, CombatSession
 class MonsterActionsCombatTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='tester', password='password123')
-        self.session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        self.session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
 
         # Create Condition
         self.prone_condition, _ = Condition.objects.get_or_create(name='prone')
@@ -85,11 +85,10 @@ class MonsterActionsCombatTests(TestCase):
 
     def test_saving_throw_breath_weapon_via_attack_endpoint(self):
         """Calling attack with a saving_throw action should roll target saving throw and deal damage."""
-        from rest_framework.test import APIRequestFactory
-        from combat.views.combat_action_views import CombatActionMixin
+        from core.testing import AuthenticatedRequestFactory
         from combat.views.session_views import CombatSessionViewSet
 
-        factory = APIRequestFactory()
+        factory = AuthenticatedRequestFactory(self.user)
         request = factory.post(
             f'/api/combat/sessions/{self.session.id}/attack/',
             {
@@ -158,14 +157,14 @@ class MonsterActionsCombatTests(TestCase):
 
     def test_character_attack_unarmed_succeeds(self):
         """Player character attack without weapon defaults to Unarmed Strike and succeeds without 500 error."""
-        from rest_framework.test import APIRequestFactory
+        from core.testing import AuthenticatedRequestFactory
         from combat.views.session_views import CombatSessionViewSet
 
         # Turn index 1 corresponds to character (initiative 10 vs dragon 15)
         self.session.current_turn_index = 1
         self.session.save()
 
-        factory = APIRequestFactory()
+        factory = AuthenticatedRequestFactory(self.user)
         request = factory.post(
             f'/api/combat/sessions/{self.session.id}/attack/',
             {
@@ -191,7 +190,7 @@ class MonsterActionsCombatTests(TestCase):
         """Player character with a finesse weapon uses higher of STR or DEX and proper damage dice."""
         from items.models import Weapon
         from characters.models import CharacterItem
-        from rest_framework.test import APIRequestFactory
+        from core.testing import AuthenticatedRequestFactory
         from combat.views.session_views import CombatSessionViewSet
 
         # Increase DEX to 16 (+3 mod) so finesse chooses DEX over STR (14, +2)
@@ -219,7 +218,7 @@ class MonsterActionsCombatTests(TestCase):
         self.char_participant.action_used = False
         self.char_participant.save()
 
-        factory = APIRequestFactory()
+        factory = AuthenticatedRequestFactory(self.user)
         request = factory.post(
             f'/api/combat/sessions/{self.session.id}/attack/',
             {
@@ -241,7 +240,7 @@ class MonsterActionsCombatTests(TestCase):
 
     def test_multi_target_aoe_saving_throw(self):
         """Breath weapons with target_ids should resolve saves and deal damage across multiple targets."""
-        from rest_framework.test import APIRequestFactory
+        from core.testing import AuthenticatedRequestFactory
         from combat.views.session_views import CombatSessionViewSet
         from combat.models import CombatAction
 
@@ -261,7 +260,7 @@ class MonsterActionsCombatTests(TestCase):
         self.dragon_participant.recharge_state = {'Fire Breath (Recharge 5-6)': True}
         self.dragon_participant.save()
 
-        factory = APIRequestFactory()
+        factory = AuthenticatedRequestFactory(self.user)
         request = factory.post(
             f'/api/combat/sessions/{self.session.id}/attack/',
             {
@@ -290,7 +289,6 @@ class MonsterActionsCombatTests(TestCase):
     def test_ai_execute_special_action_action_economy(self):
         """AI special action execution must mark action_used=True and recharge_state[name]=False."""
         from combat.combat_ai import _execute_special_action
-        from combat.models import CombatAction
 
         self.dragon_participant.action_used = False
         self.dragon_participant.attacks_remaining = 1
@@ -332,10 +330,10 @@ class MonsterActionsCombatTests(TestCase):
         self.assertIsNotNone(recharge_action)
         self.assertIn('recharged', recharge_action.description.lower())
 
-    def test_pack_tactics_advantage(self):
+    def test_pack_tactics_requires_engaged_ally(self):
         """Wolves with Pack Tactics should gain advantage when an ally is active and engaging."""
         from combat.combat_ai import _check_pack_tactics
-        wolf_session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        wolf_session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
         hero = CombatParticipant.objects.create(
             combat_session=wolf_session,
             participant_type='character',
@@ -475,8 +473,8 @@ class MonsterActionsCombatTests(TestCase):
     def test_legendary_action_weaving_on_next_turn(self):
         """When player turn ends, active boss weaves a legendary action before next creature acts."""
         from combat.models import CombatAction
-        leg_session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
-        hero1 = CombatParticipant.objects.create(
+        leg_session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
+        CombatParticipant.objects.create(
             combat_session=leg_session,
             participant_type='character',
             character=self.character,
@@ -570,10 +568,10 @@ class MonsterActionsCombatTests(TestCase):
 
     def test_opportunity_attack_reaction_on_grid_movement(self):
         """Moving out of enemy reach without Disengage triggers an opportunity attack reaction."""
-        from rest_framework.test import APIRequestFactory
+        from core.testing import AuthenticatedRequestFactory
         from combat.views.session_views import CombatSessionViewSet
 
-        move_session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        move_session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
         hero = CombatParticipant.objects.create(
             combat_session=move_session,
             participant_type='character',
@@ -600,7 +598,7 @@ class MonsterActionsCombatTests(TestCase):
         )
 
         # Hero moves from (10, 10) to (10, 0), leaving the 5 ft reach of Guard at (10, 15)
-        factory = APIRequestFactory()
+        factory = AuthenticatedRequestFactory(self.user)
         view = CombatSessionViewSet.as_view({'post': 'move'})
         request = factory.post(f'/api/combat/sessions/{move_session.id}/move/', {
             'participant_id': hero.id,
@@ -616,7 +614,7 @@ class MonsterActionsCombatTests(TestCase):
 
     def test_monster_size_dimensions_and_bounding_box_distance(self):
         """Bounding box distance calculates from nearest edge of multi-square creatures."""
-        dragon_enemy = Enemy.objects.create(name='Gargantuan Red Dragon', size='G', hp=300, ac=22)
+        Enemy.objects.create(name='Gargantuan Red Dragon', size='G', hp=300, ac=22)
         dragon = CombatParticipant.objects.create(
             combat_session=self.session,
             participant_type='enemy',
@@ -660,7 +658,7 @@ class MonsterActionsCombatTests(TestCase):
     def test_flying_3d_distance_and_melee_out_of_reach(self):
         """Flying target at 30 ft altitude is out of 5 ft melee weapon reach."""
         from combat.combat_ai import _execute_attack
-        flying_enemy = Enemy.objects.create(name='Pteranodon', hp=30, ac=13)
+        Enemy.objects.create(name='Pteranodon', hp=30, ac=13)
         flyer = CombatParticipant.objects.create(
             combat_session=self.session,
             participant_type='enemy',
@@ -691,7 +689,7 @@ class MonsterActionsCombatTests(TestCase):
 
     def test_flying_creature_knocked_prone_falls_and_takes_damage(self):
         """Flying creature knocked prone falls, takes 1d6 per 10 ft, and lands prone on ground."""
-        flying_enemy = Enemy.objects.create(name='Wyvern', hp=110, ac=13)
+        Enemy.objects.create(name='Wyvern', hp=110, ac=13)
         wyvern = CombatParticipant.objects.create(
             combat_session=self.session,
             participant_type='enemy',
@@ -713,10 +711,10 @@ class MonsterActionsCombatTests(TestCase):
 
     def test_grapple_size_restriction(self):
         """Grapple endpoint rejects targets more than one size category larger than grappler."""
-        from rest_framework.test import APIRequestFactory
+        from core.testing import AuthenticatedRequestFactory
         from combat.views.session_views import CombatSessionViewSet
 
-        dragon_enemy = Enemy.objects.create(name='Huge Dragon', size='H', hp=200, ac=18)
+        Enemy.objects.create(name='Huge Dragon', size='H', hp=200, ac=18)
         dragon = CombatParticipant.objects.create(
             combat_session=self.session,
             participant_type='enemy',
@@ -729,7 +727,7 @@ class MonsterActionsCombatTests(TestCase):
             position_y=15
         )
         # Hero is Medium (rank 2). Huge Dragon is rank 4 (> 2 + 1)
-        factory = APIRequestFactory()
+        factory = AuthenticatedRequestFactory(self.user)
         view = CombatSessionViewSet.as_view({'post': 'grapple'})
         request = factory.post(f'/api/combat/sessions/{self.session.id}/grapple/', {
             'grappler_id': self.char_participant.id,

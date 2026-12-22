@@ -4,8 +4,8 @@ from rest_framework.test import APIClient
 
 from bestiary.models import Enemy
 from characters.models import Character, CharacterClass, CharacterRace, CharacterStats
+from combat.models import CombatParticipant, CombatSession
 from gauntlet.models import GauntletRun
-from gauntlet.services.wave_generator import WaveGenerator
 
 
 class GauntletModelAndServiceTestCase(TestCase):
@@ -99,14 +99,14 @@ class GauntletModelAndServiceTestCase(TestCase):
         run.save()
 
         # 1. Breather (healing)
-        res = run.apply_respite('breather')
+        run.apply_respite('breather')
         hero.refresh_from_db()
         self.assertGreater(hero.current_hp, 10)
         self.assertEqual(hero.hit_dice_remaining, hero.level - 1)
 
         # 2. Tactical Boon
         run.status = 'respite'
-        res2 = run.apply_respite('tactical_boon', {'boon_kind': 'ac_boost'})
+        run.apply_respite('tactical_boon', {'boon_kind': 'ac_boost'})
         run.refresh_from_db()
         self.assertEqual(len(run.active_boons), 1)
         self.assertEqual(run.active_boons[0]['type'], 'ac_boost')

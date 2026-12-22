@@ -11,7 +11,7 @@ Covers:
 - Fighter Indomitable (Level 9+, 13+, 17+)
 """
 
-from typing import Tuple, Optional
+from typing import Tuple
 
 
 def is_paladin(participant) -> bool:

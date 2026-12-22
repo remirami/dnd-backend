@@ -31,7 +31,6 @@ from ..models import (
     CharacterSpell,
 )
 from ..multiclassing import (
-    MULTICLASS_PREREQUISITES,
     apply_multiclass_proficiencies,
     calculate_multiclass_spell_slots,
     can_multiclass_into,
@@ -934,14 +933,6 @@ class CharacterViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_404_NOT_FOUND
                 )
             
-            # Check prerequisites
-            is_eligible, reason = feat.check_prerequisites(character)
-            if not is_eligible:
-                return Response(
-                    {"error": f"Feat prerequisites not met: {reason}"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
             # Get feat config (options/limits)
             from campaigns.feat_data import get_feat_config
             feat_config = get_feat_config(feat.name)
@@ -953,6 +944,14 @@ class CharacterViewSet(viewsets.ModelViewSet):
                         {"error": f"Character already has the feat: {feat.name}"},
                         status=status.HTTP_400_BAD_REQUEST
                     )
+            
+            # Check prerequisites
+            is_eligible, reason = feat.check_prerequisites(character)
+            if not is_eligible:
+                return Response(
+                    {"error": f"Feat prerequisites not met: {reason}"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             
             # Apply feat
             CharacterFeat.objects.create(

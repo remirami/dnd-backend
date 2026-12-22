@@ -3,8 +3,7 @@ Reaction & Abjuration Spell Resolution System: Counterspell and Dispel Magic
 Strictly compliant with official SRD 5.1 & 2024 SRD 5.2 rules.
 """
 
-from typing import Tuple, List, Dict, Any, Optional
-import math
+from typing import Tuple, List, Dict, Any
 
 
 def get_spellcasting_ability(participant) -> str:
@@ -170,7 +169,6 @@ def resolve_dispel_magic(
                 log_messages.append(f"Failed to dispel {buff_name} (check {check_total} vs DC {dc})")
 
     # If target was concentrating on an ongoing spell, and it was dispelled or targeted
-    target_conc_dispelled = False
     if target.is_concentrating and target.concentration_spell:
         conc_name = target.concentration_spell
         rule = SPELL_RULES.get(conc_name.strip().lower(), {})
@@ -186,7 +184,6 @@ def resolve_dispel_magic(
             except Exception:
                 pass
             dispelled_spells.append(f"{conc_name} (Concentration)")
-            target_conc_dispelled = True
             log_messages.append(f"Broke concentration on {conc_name} (level {conc_level})")
         else:
             roll, _ = roll_d20()
@@ -201,7 +198,6 @@ def resolve_dispel_magic(
                 except Exception:
                     pass
                 dispelled_spells.append(f"{conc_name} (Concentration)")
-                target_conc_dispelled = True
                 log_messages.append(f"Broke concentration on {conc_name} (check {check_total} vs DC {dc})")
 
     # Remove magical conditions if spell source was dispelled

@@ -812,6 +812,7 @@ class CharacterSerializer(serializers.ModelSerializer):
     class Meta:
         model = Character
         fields = "__all__"
+        read_only_fields = ['user']
 
 
 

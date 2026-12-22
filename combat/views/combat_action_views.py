@@ -12,12 +12,11 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from bestiary.models import Condition
-from combat.condition_effects import auto_apply_condition_from_spell, is_condition_immune
+from combat.condition_effects import auto_apply_condition_from_spell
 from combat.environmental_effects import (
     calculate_cover_ac_bonus,
     get_lighting_attack_modifier,
     get_weather_ranged_modifier,
-    has_full_cover,
 )
 from combat.models import (
     CombatAction,
@@ -281,7 +280,7 @@ class CombatActionMixin:
                     if not saved and hasattr(cur_target, 'check_legendary_resistance'):
                         used_lr, saved, lr_msg = cur_target.check_legendary_resistance(save_ability, save_dc, s_total)
                         if used_lr:
-                            lr_note = f" 🛡️ [Legendary Resistance Used!]"
+                            lr_note = " 🛡️ [Legendary Resistance Used!]"
 
                     target_damage = (damage_amount // 2) if (saved and matched_action.half_damage_on_save) else (0 if saved else damage_amount)
                     _new_hp, concentration_broken = cur_target.take_damage(target_damage, damage_type=dmg_type, is_critical=False)
@@ -874,7 +873,6 @@ class CombatActionMixin:
                 attack_breakdown += f" | 🛡️ Sanctuary: Failed WIS save ({w_total} vs DC {s_dc}) — attack thwarted!"
 
         # Bard (College of Lore): Cutting Words reaction reduces attack roll
-        cutting_words_triggered = False
         cw_bard_id = request.data.get('cutting_words_bard_id')
         if (request.data.get('use_cutting_words') or cw_bard_id) and hit and not critical:
             from combat.subclasses import resolve_cutting_words
@@ -892,11 +890,9 @@ class CombatActionMixin:
                     attack_total = cw_res['modified_value']
                     hit = check_hit(attack_total, target_ac)
                     attack_breakdown += f" | {cw_res.get('annotation')}"
-                    cutting_words_triggered = True
 
 
         # 5e Defensive Reaction: Shield spell (+5 AC turns hit into a miss)
-        shield_reaction_triggered = False
         if hit and not critical and hasattr(target, 'can_use_reaction') and target.can_use_reaction() and not target.is_incapacitated():
             has_shield = False
             if target.participant_type == 'enemy':
@@ -923,7 +919,6 @@ class CombatActionMixin:
                 target.save(update_fields=['reaction_used', 'feature_uses'])
                 target_ac += 5
                 hit = False
-                shield_reaction_triggered = True
 
                 try:
                     CombatAction.objects.create(
@@ -1231,7 +1226,6 @@ class CombatActionMixin:
                 attacker.save(update_fields=['recharge_state'])
 
             # Monk (Warrior of the Open Hand): Open Hand Technique
-            is_unarmed_or_monk = (is_melee and (not equipped_weapon or 'unarmed' in (attack_name or '').lower()))
             oht_technique = request.data.get('open_hand_technique')
             flurry_strikes_remaining = (attacker.feature_uses or {}).get('open_hand_flurry_attacks_remaining', 0) if attacker.feature_uses else 0
             if (oht_technique or flurry_strikes_remaining > 0) and hasattr(attacker, 'is_open_hand_monk') and attacker.is_open_hand_monk():
@@ -2268,15 +2262,16 @@ class CombatActionMixin:
             else:
                 base_damage, _ = calculate_damage(damage_string, 0, False)
 
+        # Caster-side damage bonuses, noted in every target's combat log line
+        caster_rider_str = ""
+
         # Sorcerer (Draconic Sorcery): Elemental Affinity adds CHA mod to matching elemental spell damage
         if damage_string and not is_healing and base_damage > 0:
             from combat.subclasses import apply_elemental_affinity_damage
             ea_bonus, ea_annot = apply_elemental_affinity_damage(caster, spell_damage_type, base_damage)
             if ea_bonus > 0:
                 base_damage += ea_bonus
-                if 'damage_breakdown' in locals() and damage_breakdown:
-                    damage_breakdown += f" | {ea_annot}"
-                rider_str = f" [{ea_annot}]" if not 'rider_str' in locals() else f"{rider_str} [{ea_annot}]"
+                caster_rider_str += f" [{ea_annot}]"
 
         # Warlock (Eldritch Invocation): Agonizing Blast adds CHA mod to Eldritch Blast
         if clean_spell_name == 'eldritch blast' and base_damage > 0:
@@ -2286,7 +2281,7 @@ class CombatActionMixin:
             ab_bonus, ab_annot = apply_agonizing_blast_bonus(caster, clean_spell_name, beam_count=eb_beams)
             if ab_bonus > 0:
                 base_damage += ab_bonus
-                rider_str = f" [{ab_annot}]" if not 'rider_str' in locals() else f"{rider_str} [{ab_annot}]"
+                caster_rider_str += f" [{ab_annot}]"
 
         target_results = []
 
@@ -2312,7 +2307,7 @@ class CombatActionMixin:
             else:
                 current_base_damage = base_damage
 
-            rider_str = ""
+            rider_str = caster_rider_str
             if is_healing:
                 from combat.spell_rules import can_heal_target
                 if not can_heal_target(t, spell_name):
