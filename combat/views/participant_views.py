@@ -310,12 +310,10 @@ class CombatParticipantViewSet(viewsets.ModelViewSet):
             if save_type and save_dc:
                 save_roll, _ = roll_d20()
                 ability_mod = participant.get_ability_modifier(save_type)
-                prof = False
-                if participant.character and hasattr(participant.character, 'saving_throw_proficiencies') and participant.character.saving_throw_proficiencies:
-                    prof = save_type.lower() in [s.lower() for s in participant.character.saving_throw_proficiencies]
+                prof = participant.is_proficient_in_save(save_type)
                 aura_bon = getattr(participant, 'get_aura_of_protection_bonus', lambda: 0)()
                 magic_saves_bonus = participant.get_magic_item_bonuses().get('to_saves', 0) if hasattr(participant, 'get_magic_item_bonuses') else 0
-                save_total, _ = calculate_saving_throw(save_roll, ability_mod, participant.get_proficiency_bonus(), prof, other_modifiers=aura_bon + magic_saves_bonus)
+                save_total, _ = calculate_saving_throw(save_roll, ability_mod, participant.character.proficiency_bonus if participant.character else 2, prof, other_modifiers=aura_bon + magic_saves_bonus)
                 save_success = save_total >= save_dc
                 
                 if save_success:

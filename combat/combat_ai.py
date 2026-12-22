@@ -1225,7 +1225,7 @@ def _execute_special_action(session, attacker, targets, action_obj):
         if is_auto_fail_save(target, ability):
             saved = False
         else:
-            save_mod = target.get_ability_modifier(ability)
+            save_mod = target.get_save_modifier(ability)
             roll, _ = roll_d20()
             save_total = roll + save_mod
             saved = (save_total >= dc)
@@ -1461,7 +1461,7 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
 
         # Condition rider (e.g. Wolf bite knock prone)
         if action_obj and action_obj.saving_throw_dc and action_obj.conditions_inflicted.exists():
-            save_mod = target.get_ability_modifier(action_obj.saving_throw_ability or 'STR')
+            save_mod = target.get_save_modifier(action_obj.saving_throw_ability or 'STR')
             s_roll, _ = roll_d20()
             if (s_roll + save_mod) < action_obj.saving_throw_dc:
                 # Check Legendary Resistance on condition rider
@@ -1893,7 +1893,7 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
         affected_summaries = []
         for t in close_targets:
             s_roll, _ = roll_d20()
-            s_mod = t.get_ability_modifier(ability)
+            s_mod = t.get_save_modifier(ability)
             saved = (s_roll + s_mod >= dc)
             dmg = random.randint(10, 18)
             t_dmg = dmg // 2 if saved else dmg

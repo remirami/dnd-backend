@@ -265,7 +265,7 @@ class CombatActionMixin:
                 from combat.condition_effects import is_auto_fail_save, is_condition_immune
 
                 for cur_target in aoe_targets:
-                    save_mod = cur_target.get_ability_modifier(save_ability)
+                    save_mod = cur_target.get_save_modifier(save_ability)
                     if is_auto_fail_save(cur_target, save_ability):
                         saved = False
                         s_roll = 1
@@ -1197,7 +1197,7 @@ class CombatActionMixin:
             if matched_action and matched_action.saving_throw_dc and matched_action.conditions_inflicted.exists():
                 rider_ability = matched_action.saving_throw_ability or 'STR'
                 rider_dc = matched_action.saving_throw_dc
-                t_mod = target.get_ability_modifier(rider_ability)
+                t_mod = target.get_save_modifier(rider_ability)
                 rider_adv = False
                 for c in matched_action.conditions_inflicted.all():
                     c_low = c.name.lower()
@@ -2374,9 +2374,7 @@ class CombatActionMixin:
                     t_save_roll, _ = roll_d20(advantage=target_save_adv, disadvantage=target_save_disadv, lucky=getattr(t, 'has_lucky_trait', lambda: False)())
                     save_mod = t.get_ability_modifier(save_type)
                     prof_bonus = t.character.proficiency_bonus if t.character else 2
-                    prof = False
-                    if t.character and hasattr(t.character, 'saving_throw_proficiencies') and t.character.saving_throw_proficiencies:
-                        prof = save_type.lower() in [s.lower() for s in t.character.saving_throw_proficiencies]
+                    prof = t.is_proficient_in_save(save_type)
                     aura_bonus = getattr(t, 'get_aura_of_protection_bonus', lambda: 0)()
                     magic_saves_bonus = t.get_magic_item_bonuses().get('to_saves', 0) if hasattr(t, 'get_magic_item_bonuses') else 0
                     save_other_mods = aura_bonus + magic_saves_bonus
@@ -2886,9 +2884,7 @@ class CombatActionMixin:
         
         roll, roll_breakdown = roll_d20(advantage=save_adv, disadvantage=disadvantage, lucky=getattr(participant, 'has_lucky_trait', lambda: False)())
         ability_mod = participant.get_ability_modifier(save_type)
-        proficiency = False
-        if participant.character and hasattr(participant.character, 'saving_throw_proficiencies') and participant.character.saving_throw_proficiencies:
-            proficiency = save_type.lower() in [s.lower() for s in participant.character.saving_throw_proficiencies]
+        proficiency = participant.is_proficient_in_save(save_type)
         aura_bonus = getattr(participant, 'get_aura_of_protection_bonus', lambda: 0)()
         magic_saves_bonus = participant.get_magic_item_bonuses().get('to_saves', 0) if hasattr(participant, 'get_magic_item_bonuses') else 0
         proficiency_bonus = participant.character.proficiency_bonus if participant.character else 2
@@ -3735,7 +3731,7 @@ class CombatActionMixin:
             frightened_cond, _ = Condition.objects.get_or_create(name='frightened')
             
             for t in targets_in_range:
-                wis_mod = t.get_ability_modifier('WIS')
+                wis_mod = t.get_save_modifier('WIS')
                 r, _ = roll_d20()
                 save_total = r + wis_mod
                 
@@ -3967,7 +3963,7 @@ class CombatActionMixin:
                 return Response({"error": "Target creature not found."}, status=status.HTTP_404_NOT_FOUND)
             
             ki_dc = actor.get_spell_save_dc('WIS')
-            con_mod = target_creature.get_ability_modifier('CON')
+            con_mod = target_creature.get_save_modifier('CON')
             r, _ = roll_d20()
             total_save = r + con_mod
             
@@ -4159,9 +4155,7 @@ class CombatActionMixin:
             r, _ = roll_d20()
             save_mod = actor.get_ability_modifier(save_type)
             prof_bonus = actor.character.proficiency_bonus if actor.character else 2
-            prof = False
-            if actor.character and hasattr(actor.character, 'saving_throw_proficiencies') and actor.character.saving_throw_proficiencies:
-                prof = save_type.lower() in [s.lower() for s in actor.character.saving_throw_proficiencies]
+            prof = actor.is_proficient_in_save(save_type)
             is_2024 = bool(actor.character and getattr(actor.character, 'ruleset_version', '') == '2024')
             fighter_bonus = char_lvl if is_2024 else 0
             aura_bonus = getattr(actor, 'get_aura_of_protection_bonus', lambda: 0)()

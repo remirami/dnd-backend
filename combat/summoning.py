@@ -631,7 +631,7 @@ def command_summon_action(session, caster, summon: CombatParticipant, command_ty
             effect_str = ""
             prone_dc = atk_data.get('prone_dc')
             if prone_dc and not target.has_condition('prone'):
-                target_str_mod = target.get_ability_modifier('STR')
+                target_str_mod = target.get_save_modifier('STR')
                 t_roll, _ = roll_d20()
                 if (t_roll + target_str_mod) < prone_dc:
                     prone_cond, _ = Condition.objects.get_or_create(name='Prone')
@@ -699,7 +699,7 @@ def command_summon_action(session, caster, summon: CombatParticipant, command_ty
         save_dc = 8 + ability_mod + prof
 
         # Target DEX Save
-        dex_mod = target.get_ability_modifier('DEX')
+        dex_mod = target.get_save_modifier('DEX')
         save_roll, _ = roll_d20()
         save_total = save_roll + dex_mod
         saved = (save_total >= save_dc)

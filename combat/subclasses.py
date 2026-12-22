@@ -280,7 +280,7 @@ def resolve_open_hand_technique(
     }
 
     if 'topple' in tech or 'prone' in tech or 'knock' in tech:
-        dex_mod = target.get_ability_modifier('DEX') if hasattr(target, 'get_ability_modifier') else 0
+        dex_mod = target.get_save_modifier('DEX') if hasattr(target, 'get_save_modifier') else 0
         save_roll, _ = roll_d20(advantage=False, lucky=getattr(target, 'has_lucky_trait', lambda: False)())
         save_total = save_roll + dex_mod
         if save_total < dc:
@@ -293,7 +293,7 @@ def resolve_open_hand_technique(
             result['annotation'] = f"🥋 Open Hand Technique: Target resisted knockdown (saved vs DC {dc} DEX, rolled {save_total})!"
 
     elif 'push' in tech or 'shove' in tech:
-        str_mod = target.get_ability_modifier('STR') if hasattr(target, 'get_ability_modifier') else 0
+        str_mod = target.get_save_modifier('STR') if hasattr(target, 'get_save_modifier') else 0
         save_roll, _ = roll_d20(advantage=False, lucky=getattr(target, 'has_lucky_trait', lambda: False)())
         save_total = save_roll + str_mod
         if save_total < dc:
@@ -735,7 +735,7 @@ def resolve_lands_aid(
             if dist <= 12:  # 10 ft radius + tolerance
                 # Hostile to druid: damage
                 if p.participant_type != druid.participant_type or p.participant_type == 'enemy':
-                    con_mod = p.get_ability_modifier('CON') if hasattr(p, 'get_ability_modifier') else 0
+                    con_mod = p.get_save_modifier('CON') if hasattr(p, 'get_save_modifier') else 0
                     save_r, _ = roll_d20(advantage=False, lucky=getattr(p, 'has_lucky_trait', lambda: False)())
                     save_tot = save_r + con_mod
                     if save_tot >= dc:

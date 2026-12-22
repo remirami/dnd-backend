@@ -151,7 +151,7 @@ def cast_aoe_spell_endpoint(self, request, pk=None):
         if save_type.upper() in ['INT', 'WIS', 'CHA'] and getattr(participant, 'has_gnome_cunning', lambda: False)():
             save_adv = True
         save_roll, _ = roll_d20(advantage=save_adv, lucky=getattr(participant, 'has_lucky_trait', lambda: False)())
-        save_modifier = participant.get_ability_modifier(save_type.upper())
+        save_modifier = participant.get_save_modifier(save_type.upper())
         
         # Apply cover bonus to DEX saves
         cover_bonus = 0
