@@ -117,6 +117,7 @@ class CampaignSerializer(serializers.ModelSerializer):
     class Meta:
         model = Campaign
         fields = '__all__'
+        read_only_fields = ['owner']
     
     def get_current_encounter(self, obj):
         """Get current encounter"""

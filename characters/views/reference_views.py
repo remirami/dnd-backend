@@ -6,6 +6,8 @@ from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from core.permissions import OwnedParentMixin
+
 from ..models import (
     CharacterBackground,
     CharacterClass,
@@ -100,9 +102,10 @@ class CharacterBackgroundViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 
-class CharacterStatsViewSet(viewsets.ModelViewSet):
+class CharacterStatsViewSet(OwnedParentMixin, viewsets.ModelViewSet):
     """API endpoint for managing character stats."""
     serializer_class = CharacterStatsSerializer
+    owned_parents = {'character': 'user'}
     permission_classes = [permissions.IsAuthenticated]
     
     def get_queryset(self):
@@ -110,9 +113,10 @@ class CharacterStatsViewSet(viewsets.ModelViewSet):
         return CharacterStats.objects.filter(character__user=self.request.user)
 
 
-class CharacterProficiencyViewSet(viewsets.ModelViewSet):
+class CharacterProficiencyViewSet(OwnedParentMixin, viewsets.ModelViewSet):
     """API endpoint for managing character proficiencies."""
     serializer_class = CharacterProficiencySerializer
+    owned_parents = {'character': 'user'}
     permission_classes = [permissions.IsAuthenticated]
     
     def get_queryset(self):
@@ -120,9 +124,10 @@ class CharacterProficiencyViewSet(viewsets.ModelViewSet):
         return CharacterProficiency.objects.filter(character__user=self.request.user)
 
 
-class CharacterFeatureViewSet(viewsets.ModelViewSet):
+class CharacterFeatureViewSet(OwnedParentMixin, viewsets.ModelViewSet):
     """API endpoint for managing character features."""
     serializer_class = CharacterFeatureSerializer
+    owned_parents = {'character': 'user'}
     permission_classes = [permissions.IsAuthenticated]
     
     def get_queryset(self):
@@ -130,7 +135,8 @@ class CharacterFeatureViewSet(viewsets.ModelViewSet):
         return CharacterFeature.objects.filter(character__user=self.request.user)
 
     def perform_update(self, serializer):
-        feature = serializer.save()
+        super().perform_update(serializer)
+        feature = serializer.instance
         self._sync_proficiencies(feature)
         self._sync_mystic_arcanum_spells(feature)
 
@@ -199,9 +205,10 @@ class CharacterFeatureViewSet(viewsets.ModelViewSet):
                 )
 
 
-class CharacterSpellViewSet(viewsets.ModelViewSet):
+class CharacterSpellViewSet(OwnedParentMixin, viewsets.ModelViewSet):
     """API endpoint for managing character spells."""
     serializer_class = CharacterSpellSerializer
+    owned_parents = {'character': 'user'}
     permission_classes = [permissions.IsAuthenticated]
     
     def get_queryset(self):
@@ -209,9 +216,10 @@ class CharacterSpellViewSet(viewsets.ModelViewSet):
         return CharacterSpell.objects.filter(character__user=self.request.user)
 
 
-class CharacterResistanceViewSet(viewsets.ModelViewSet):
+class CharacterResistanceViewSet(OwnedParentMixin, viewsets.ModelViewSet):
     """API endpoint for managing character resistances."""
     serializer_class = CharacterResistanceSerializer
+    owned_parents = {'character': 'user'}
     permission_classes = [permissions.IsAuthenticated]
     
     def get_queryset(self):

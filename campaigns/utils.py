@@ -745,6 +745,7 @@ class CampaignGenerator:
             try:
                 # Create encounter
                 encounter = Encounter.objects.create(
+                    created_by=campaign.owner,
                     name=f"Random Encounter {i}",
                     description=f"Auto-generated encounter {i} for {campaign.name}",
                     location="Random Location"

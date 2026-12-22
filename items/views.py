@@ -1,5 +1,7 @@
 from rest_framework import viewsets
 
+from core.permissions import IsStaffOrReadOnly
+
 from .models import Armor, Consumable, Item, ItemCategory, ItemProperty, MagicItem, Weapon
 from .serializers import (
     ArmorSerializer,
@@ -16,18 +18,21 @@ class ItemCategoryViewSet(viewsets.ModelViewSet):
     """API endpoint for item categories"""
     queryset = ItemCategory.objects.all()
     serializer_class = ItemCategorySerializer
+    permission_classes = [IsStaffOrReadOnly]
 
 
 class ItemPropertyViewSet(viewsets.ModelViewSet):
     """API endpoint for item properties"""
     queryset = ItemProperty.objects.all()
     serializer_class = ItemPropertySerializer
+    permission_classes = [IsStaffOrReadOnly]
 
 
 class ItemViewSet(viewsets.ModelViewSet):
     """API endpoint for base items"""
     queryset = Item.objects.all()
     serializer_class = ItemSerializer
+    permission_classes = [IsStaffOrReadOnly]
     
     def get_queryset(self):
         queryset = Item.objects.all()
@@ -52,6 +57,7 @@ class WeaponViewSet(viewsets.ModelViewSet):
     """API endpoint for weapons"""
     queryset = Weapon.objects.all()
     serializer_class = WeaponSerializer
+    permission_classes = [IsStaffOrReadOnly]
     pagination_class = None
     
     def get_queryset(self):
@@ -81,6 +87,7 @@ class ArmorViewSet(viewsets.ModelViewSet):
     """API endpoint for armor"""
     queryset = Armor.objects.all()
     serializer_class = ArmorSerializer
+    permission_classes = [IsStaffOrReadOnly]
     
     def get_queryset(self):
         queryset = Armor.objects.all()
@@ -96,6 +103,7 @@ class ConsumableViewSet(viewsets.ModelViewSet):
     """API endpoint for consumables"""
     queryset = Consumable.objects.all()
     serializer_class = ConsumableSerializer
+    permission_classes = [IsStaffOrReadOnly]
     
     def get_queryset(self):
         queryset = Consumable.objects.all()
@@ -111,6 +119,7 @@ class MagicItemViewSet(viewsets.ModelViewSet):
     """API endpoint for magic items"""
     queryset = MagicItem.objects.all()
     serializer_class = MagicItemSerializer
+    permission_classes = [IsStaffOrReadOnly]
     
     def get_queryset(self):
         queryset = MagicItem.objects.all()

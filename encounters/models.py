@@ -1,4 +1,5 @@
 # encounters/models.py
+from django.conf import settings
 from django.db import models
 
 from bestiary.models import Enemy
@@ -168,6 +169,14 @@ class BiomeEncounterWeight(models.Model):
 class Encounter(models.Model):
     """Represents a group of enemies that the party encounters"""
     
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='encounters',
+        help_text="User who created this encounter. Empty for system-made encounters."
+    )
     name = models.CharField(max_length=100)
     description = models.TextField(blank=True)
     location = models.CharField(max_length=100, blank=True)

@@ -1,3 +1,4 @@
+from django.contrib.auth.models import User
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -41,9 +42,11 @@ class EncounterEnemyModelTests(APITestCase):
 
 class EncounterEnemyAPITests(APITestCase):
     def setUp(self):
+        self.user = User.objects.create_user(username='encounter_tester', password='password123')
+        self.client.force_authenticate(user=self.user)
         self.enemy = Enemy.objects.create(name="Orc", hp=15, ac=13)
         EnemyStats.objects.create(enemy=self.enemy, hit_points=15, armor_class=13)
-        self.encounter = Encounter.objects.create(name="API Encounter")
+        self.encounter = Encounter.objects.create(name="API Encounter", created_by=self.user)
         self.encounter_enemy = EncounterEnemy.objects.create(
             encounter=self.encounter,
             enemy=self.enemy,

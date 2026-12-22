@@ -22,6 +22,7 @@ from combat.serializers import (
 )
 from combat.utils import enforce_user_combat_limits, roll_d20
 from core.throttles import CombatActionThrottle
+from encounters.access import usable_encounters
 from encounters.models import Encounter, EncounterEnemy
 
 from .combat_action_views import CombatActionMixin
@@ -152,7 +153,7 @@ class CombatSessionViewSet(
         else:
             # Campaign mode: require encounter
             try:
-                encounter = Encounter.objects.get(pk=encounter_id)
+                encounter = usable_encounters(user).get(pk=encounter_id)
                 serializer.save(created_by=user, encounter=encounter, is_practice=False)
             except Encounter.DoesNotExist:
                 from rest_framework.exceptions import ValidationError
@@ -368,7 +369,10 @@ class CombatSessionViewSet(
             elif encounter_enemy_id:
                 # Campaign mode: use EncounterEnemy
                 try:
-                    encounter_enemy = EncounterEnemy.objects.get(pk=encounter_enemy_id)
+                    encounter_enemy = EncounterEnemy.objects.get(
+                        pk=encounter_enemy_id,
+                        encounter__in=usable_encounters(request.user),
+                    )
                 except EncounterEnemy.DoesNotExist:
                     return Response(
                         {"error": "Encounter enemy not found"},

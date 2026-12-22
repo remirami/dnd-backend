@@ -85,6 +85,9 @@ class CampaignGenerator:
             # Update total encounters
             campaign.total_encounters = campaign.campaign_encounters.count()
             campaign.save()
+            Encounter.objects.filter(
+                pk__in=campaign.campaign_encounters.values('encounter_id')
+            ).update(created_by=owner)
             
             return campaign
     
