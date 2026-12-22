@@ -86,7 +86,6 @@ class MonsterActionsCombatTests(TestCase):
     def test_saving_throw_breath_weapon_via_attack_endpoint(self):
         """Calling attack with a saving_throw action should roll target saving throw and deal damage."""
         from core.testing import AuthenticatedRequestFactory
-        from combat.views.combat_action_views import CombatActionMixin
         from combat.views.session_views import CombatSessionViewSet
 
         factory = AuthenticatedRequestFactory(self.user)
@@ -290,7 +289,6 @@ class MonsterActionsCombatTests(TestCase):
     def test_ai_execute_special_action_action_economy(self):
         """AI special action execution must mark action_used=True and recharge_state[name]=False."""
         from combat.combat_ai import _execute_special_action
-        from combat.models import CombatAction
 
         self.dragon_participant.action_used = False
         self.dragon_participant.attacks_remaining = 1
@@ -332,7 +330,7 @@ class MonsterActionsCombatTests(TestCase):
         self.assertIsNotNone(recharge_action)
         self.assertIn('recharged', recharge_action.description.lower())
 
-    def test_pack_tactics_advantage(self):
+    def test_pack_tactics_requires_engaged_ally(self):
         """Wolves with Pack Tactics should gain advantage when an ally is active and engaging."""
         from combat.combat_ai import _check_pack_tactics
         wolf_session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
@@ -476,7 +474,7 @@ class MonsterActionsCombatTests(TestCase):
         """When player turn ends, active boss weaves a legendary action before next creature acts."""
         from combat.models import CombatAction
         leg_session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
-        hero1 = CombatParticipant.objects.create(
+        CombatParticipant.objects.create(
             combat_session=leg_session,
             participant_type='character',
             character=self.character,
@@ -616,7 +614,7 @@ class MonsterActionsCombatTests(TestCase):
 
     def test_monster_size_dimensions_and_bounding_box_distance(self):
         """Bounding box distance calculates from nearest edge of multi-square creatures."""
-        dragon_enemy = Enemy.objects.create(name='Gargantuan Red Dragon', size='G', hp=300, ac=22)
+        Enemy.objects.create(name='Gargantuan Red Dragon', size='G', hp=300, ac=22)
         dragon = CombatParticipant.objects.create(
             combat_session=self.session,
             participant_type='enemy',
@@ -660,7 +658,7 @@ class MonsterActionsCombatTests(TestCase):
     def test_flying_3d_distance_and_melee_out_of_reach(self):
         """Flying target at 30 ft altitude is out of 5 ft melee weapon reach."""
         from combat.combat_ai import _execute_attack
-        flying_enemy = Enemy.objects.create(name='Pteranodon', hp=30, ac=13)
+        Enemy.objects.create(name='Pteranodon', hp=30, ac=13)
         flyer = CombatParticipant.objects.create(
             combat_session=self.session,
             participant_type='enemy',
@@ -691,7 +689,7 @@ class MonsterActionsCombatTests(TestCase):
 
     def test_flying_creature_knocked_prone_falls_and_takes_damage(self):
         """Flying creature knocked prone falls, takes 1d6 per 10 ft, and lands prone on ground."""
-        flying_enemy = Enemy.objects.create(name='Wyvern', hp=110, ac=13)
+        Enemy.objects.create(name='Wyvern', hp=110, ac=13)
         wyvern = CombatParticipant.objects.create(
             combat_session=self.session,
             participant_type='enemy',
@@ -716,7 +714,7 @@ class MonsterActionsCombatTests(TestCase):
         from core.testing import AuthenticatedRequestFactory
         from combat.views.session_views import CombatSessionViewSet
 
-        dragon_enemy = Enemy.objects.create(name='Huge Dragon', size='H', hp=200, ac=18)
+        Enemy.objects.create(name='Huge Dragon', size='H', hp=200, ac=18)
         dragon = CombatParticipant.objects.create(
             combat_session=self.session,
             participant_type='enemy',

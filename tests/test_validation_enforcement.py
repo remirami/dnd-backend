@@ -141,7 +141,8 @@ class MulticlassValidationTests(TestCase):
     
     def test_wizard_multiclass_without_int_13_fails(self):
         """Test Wizard multiclass fails without INT 13"""
-        character = self.create_character_with_stats(int_val=12)
+        # STR 13 meets the current class (Fighter) prerequisite, so only INT is missing
+        character = self.create_character_with_stats(str_val=13, int_val=12)
         
         response = self.client.post(
             f'/api/characters/{character.id}/level_up/',

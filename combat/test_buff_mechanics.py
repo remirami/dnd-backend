@@ -4,7 +4,7 @@ from rest_framework.test import force_authenticate
 
 from core.testing import AuthenticatedRequestFactory
 
-from bestiary.models import Condition, Enemy, EnemyStats
+from bestiary.models import Enemy, EnemyStats
 from characters.models import Character, CharacterClass, CharacterRace, CharacterStats, CharacterSpell
 from combat.models import CombatParticipant, CombatSession
 from combat.views.session_views import CombatSessionViewSet
@@ -12,7 +12,6 @@ from combat.spell_rules import (
     is_buff_spell,
     apply_buff_to_target,
     remove_caster_concentration_buffs,
-    BUFF_SPELL_RULES,
 )
 from combat.condition_effects import (
     evaluate_attack_roll_conditions,

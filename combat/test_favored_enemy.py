@@ -3,13 +3,11 @@ from django.contrib.auth.models import User
 from core.testing import AuthenticatedRequestFactory
 
 from bestiary.models import Enemy, EnemyStats
-from campaigns.models import Campaign
 from encounters.models import Encounter, EncounterEnemy
 from characters.models import Character, CharacterClass, CharacterRace, CharacterStats, CharacterFeature
 from characters.serializers import CharacterFeatureSerializer
 from combat.models import CombatParticipant, CombatSession
 from combat.views.session_views import CombatSessionViewSet
-from items.models import DamageType, Weapon
 
 
 class FavoredEnemyAndExplorerTests(TestCase):

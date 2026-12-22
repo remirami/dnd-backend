@@ -117,8 +117,6 @@ class SpellCategoryHarnessMixin:
             target_p.current_hp = target_p.max_hp
             target_p.save(update_fields=['current_hp'])
 
-        hp_before = target_p.current_hp
-
         # Force save failure (d20 = 1) or save success (d20 = 20)
         save_d20 = 1 if target_fails else 20
         with mock.patch('random.randint', side_effect=lambda a, b: save_d20 if b == 20 else 4):
@@ -252,7 +250,7 @@ class SpellCategoriesCombatTests(TestCase, SpellCategoryHarnessMixin):
         self.target_p.position_x = 5
         self.target_p.save(update_fields=['position_x'])
 
-        data = self.assert_spell_attack_hit(
+        self.assert_spell_attack_hit(
             self.session, self.caster_p, self.target_p,
             spell_name='Vampiric Touch',
             spell_level=3,

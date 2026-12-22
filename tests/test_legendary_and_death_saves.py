@@ -304,7 +304,7 @@ class DeathSavingThrowTests(TestCase):
     def test_death_save_success(self):
         """Test successful death save (roll 10-19)"""
         # Force a success roll
-        success, is_stable, is_dead, _message = self.participant.make_death_save(roll=15)
+        success, is_stable, is_dead, _message, _total, _natural = self.participant.make_death_save(roll=15)
         
         self.assertTrue(success)  # Roll was success
         self.assertFalse(is_dead)  # Not dead
@@ -314,7 +314,7 @@ class DeathSavingThrowTests(TestCase):
     
     def test_death_save_failure(self):
         """Test failed death save (roll 1-9)"""
-        success, _is_stable, is_dead, _message = self.participant.make_death_save(roll=5)
+        success, _is_stable, is_dead, _message, _total, _natural = self.participant.make_death_save(roll=5)
         
         self.assertFalse(success)  # Roll failed
         self.assertFalse(is_dead)  # Not dead yet
@@ -323,7 +323,7 @@ class DeathSavingThrowTests(TestCase):
     
     def test_death_save_natural_20(self):
         """Test natural 20 stabilizes immediately"""
-        success, _is_stable, is_dead, message = self.participant.make_death_save(roll=20)
+        success, _is_stable, is_dead, message, _total, _natural = self.participant.make_death_save(roll=20)
         
         self.assertTrue(success)
         # Natural 20 may stabilize or give 2 successes
@@ -333,7 +333,7 @@ class DeathSavingThrowTests(TestCase):
     
     def test_death_save_natural_1(self):
         """Test natural 1 counts as 2 failures"""
-        _success, _is_stable, _is_dead, message = self.participant.make_death_save(roll=1)
+        _success, _is_stable, _is_dead, message, _total, _natural = self.participant.make_death_save(roll=1)
         
         # Should have 2 failures
         self.assertEqual(self.participant.death_save_failures, 2)
@@ -344,7 +344,7 @@ class DeathSavingThrowTests(TestCase):
         self.participant.death_save_successes = 2
         self.participant.save()
         
-        _success, is_stable, _is_dead, _message = self.participant.make_death_save(roll=10)
+        _success, is_stable, _is_dead, _message, _total, _natural = self.participant.make_death_save(roll=10)
         
         # Should be stabilized
         self.assertTrue(is_stable)
@@ -356,7 +356,7 @@ class DeathSavingThrowTests(TestCase):
         self.participant.death_save_failures = 2
         self.participant.save()
         
-        _success, _is_stable, is_dead, message = self.participant.make_death_save(roll=5)
+        _success, _is_stable, is_dead, message, _total, _natural = self.participant.make_death_save(roll=5)
         
         # Should be dead
         self.assertTrue(is_dead)

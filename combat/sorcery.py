@@ -15,7 +15,7 @@ Implements Font of Magic (Sorcerer Level 2+) and Metamagic (Sorcerer Level 3+):
   - Distant Spell (1 SP): Double spell range (or 30 ft if touch)
 """
 import random
-from typing import Optional, Dict, Any, Tuple, List
+from typing import Optional, Dict, Tuple, List
 
 
 # 5e Font of Magic: Creating Spell Slots Cost Table (PHB p. 101)

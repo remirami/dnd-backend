@@ -305,7 +305,6 @@ def resolve_open_hand_technique(
             dy = (target.position_y or 0) - (attacker.position_y or 0)
             if dx == 0 and dy == 0:
                 dx = 1
-            dist = math.hypot(dx, dy)
             dir_x = 1 if dx > 0 else (-1 if dx < 0 else 0)
             dir_y = 1 if dy > 0 else (-1 if dy < 0 else 0)
             step_x = dir_x * 15

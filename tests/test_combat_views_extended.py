@@ -181,18 +181,19 @@ class TurnManagementTests(TestCase):
         self.assertIn('error', response.data)
     
     def test_next_turn_no_participants(self):
-        """Test next_turn with no active participants"""
-        self.participant1.is_active = False
-        self.participant1.save()
-        self.participant2.is_active = False
-        self.participant2.save()
+        """Test next_turn when every participant is dead"""
+        for participant in (self.participant1, self.participant2):
+            participant.current_hp = 0
+            participant.is_active = False
+            participant.death_save_failures = 3
+            participant.save()
         
         response = self.client.post(f'/api/combat/sessions/{self.session.id}/next_turn/')
         
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_next_turn_skips_dead_character(self):
-        """Test that if a party character dies (0 HP / is_active=False), next_turn skips them"""
+        """Test that next_turn skips a party character who has died (3 failed death saves)"""
         # Add a 3rd participant with lowest initiative
         char3 = Character.objects.create(
             user=self.user,
@@ -215,6 +216,7 @@ class TurnManagementTests(TestCase):
         # Participant 2 dies during combat
         self.participant2.current_hp = 0
         self.participant2.is_active = False
+        self.participant2.death_save_failures = 3
         self.participant2.save()
 
         # Turn starts on Participant 1 (index 0)
@@ -230,6 +232,20 @@ class TurnManagementTests(TestCase):
         self.assertIsNotNone(current_p)
         self.assertEqual(current_p.id, participant3.id)
         self.assertEqual(current_p.character.name, "Fighter 3")
+
+    def test_next_turn_does_not_skip_dying_character(self):
+        """A character at 0 HP who is still dying keeps their turn so they can roll death saves"""
+        self.participant2.current_hp = 0
+        self.participant2.is_active = False
+        self.participant2.save()
+        self.session.current_turn_index = 0
+        self.session.save()
+
+        response = self.client.post(f'/api/combat/sessions/{self.session.id}/next_turn/')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.get_current_participant().id, self.participant2.id)
     
     def test_end_combat_success(self):
         """Test ending combat session"""

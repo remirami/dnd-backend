@@ -306,6 +306,7 @@ class CombatParticipantViewSet(viewsets.ModelViewSet):
             damage_amount, _damage_breakdown = calculate_damage(damage_dice, 0, False)
             
             # Make saving throw if applicable
+            save_success = None
             if save_type and save_dc:
                 save_roll, _ = roll_d20()
                 ability_mod = participant.get_ability_modifier(save_type)
@@ -314,9 +315,10 @@ class CombatParticipantViewSet(viewsets.ModelViewSet):
                     prof = save_type.lower() in [s.lower() for s in participant.character.saving_throw_proficiencies]
                 aura_bon = getattr(participant, 'get_aura_of_protection_bonus', lambda: 0)()
                 magic_saves_bonus = participant.get_magic_item_bonuses().get('to_saves', 0) if hasattr(participant, 'get_magic_item_bonuses') else 0
-                save_total, _ = calculate_saving_throw(save_roll, ability_mod, proficiency_bonus, prof, other_modifiers=aura_bon + magic_saves_bonus)
+                save_total, _ = calculate_saving_throw(save_roll, ability_mod, participant.get_proficiency_bonus(), prof, other_modifiers=aura_bon + magic_saves_bonus)
+                save_success = save_total >= save_dc
                 
-                if save_total >= save_dc:
+                if save_success:
                     damage_amount = damage_amount // 2  # Half damage on successful save
             
             # Apply damage
@@ -335,7 +337,7 @@ class CombatParticipantViewSet(viewsets.ModelViewSet):
                 'hazard_type': hazard_type,
                 'damage': damage_amount,
                 'damage_type': damage_type_name,
-                'save_success': save_total >= save_dc if save_type else None,
+                'save_success': save_success,
             })
         
         serializer = self.get_serializer(participant)

@@ -552,7 +552,7 @@ class ClassFeaturesCombatTests(TestCase):
 
     def test_has_fighting_style_detection(self):
         """CombatParticipant.has_fighting_style detects fighting styles across features, feats, and feature_uses."""
-        from characters.models import CharacterFeature, Feat, CharacterFeat
+        from characters.models import CharacterFeature
 
         fighter_class, _ = CharacterClass.objects.get_or_create(name='fighter', defaults={'hit_dice': 'd10', 'primary_ability': 'STR'})
         char = Character.objects.create(name='Archer Guy', user=self.user, level=2, character_class=fighter_class, race=self.race)
@@ -694,7 +694,7 @@ class ClassFeaturesCombatTests(TestCase):
         self.assertEqual(fighter_p.calculate_effective_ac(), 10)
 
         # 2. Wearing Chain Mail: Heavy armor base 16 + 1 Defense = 17!
-        ci = CharacterItem.objects.create(character=char, item=chain_mail, is_equipped=True, equipment_slot='armor')
+        CharacterItem.objects.create(character=char, item=chain_mail, is_equipped=True, equipment_slot='armor')
         recalculate_armor_class(char)
         stats.refresh_from_db()
         self.assertEqual(stats.armor_class, 17)

@@ -152,17 +152,17 @@ class CombatPracticeMixin:
             writer.writerow(['Round', 'Turn', 'Timestamp', 'Actor', 'Action Type', 'Target', 'Hit', 'Damage', 'Critical'])
             
             # Write actions
-            for action in session.actions.all().order_by('round_number', 'turn_number', 'created_at'):
+            for logged_action in session.actions.all().order_by('round_number', 'turn_number', 'created_at'):
                 writer.writerow([
-                    action.round_number,
-                    action.turn_number,
-                    action.created_at.isoformat(),
-                    action.actor.get_name(),
-                    action.get_action_type_display(),
-                    action.target.get_name() if action.target else '',
-                    'Yes' if action.hit else 'No' if action.hit is not None else '',
-                    action.damage_amount or 0,
-                    'Yes' if action.critical else 'No',
+                    logged_action.round_number,
+                    logged_action.turn_number,
+                    logged_action.created_at.isoformat(),
+                    logged_action.actor.get_name(),
+                    logged_action.get_action_type_display(),
+                    logged_action.target.get_name() if logged_action.target else '',
+                    'Yes' if logged_action.hit else 'No' if logged_action.hit is not None else '',
+                    logged_action.damage_amount or 0,
+                    'Yes' if logged_action.critical else 'No',
                 ])
             
             return response

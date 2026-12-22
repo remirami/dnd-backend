@@ -7,9 +7,8 @@ Implements:
 - Invocations: Agonizing Blast, Repelling Blast, Devil's Sight.
 """
 
-from typing import Tuple, List, Dict, Any, Optional
+from typing import Tuple
 import math
-import random
 
 
 def has_feat(participant, feat_name: str) -> bool:

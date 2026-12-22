@@ -171,7 +171,7 @@ class CombatSessionAPITests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_duplicate_character_addition_prevented(self):
-        """Test that adding the same character twice to a session is rejected"""
+        """Test that adding the same character twice returns the existing participant, not a duplicate"""
         session = CombatSession.objects.create(created_by=self.user, status='preparing')
         
         # Add character first time
@@ -186,8 +186,10 @@ class CombatSessionAPITests(TestCase):
             f'/api/combat/sessions/{session.id}/add_participant/',
             {'participant_type': 'character', 'character_id': self.character.id}
         )
-        self.assertEqual(res2.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("already in this combat session", res2.data.get('error', ''))
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        self.assertIn("already in combat", res2.data['message'])
+        self.assertEqual(res2.data['participant']['id'], res1.data['participant']['id'])
+        self.assertEqual(session.participants.count(), 1)
 
     def test_party_participant_limit_enforced(self):
         """Test that party limit of 6 characters is strictly enforced"""

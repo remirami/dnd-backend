@@ -7,7 +7,6 @@ from bestiary.models import Enemy, EnemyStats, Condition
 from characters.models import Character, CharacterClass, CharacterRace, CharacterStats
 from combat.models import CombatParticipant, CombatSession
 from combat.views.session_views import CombatSessionViewSet
-from items.models import Weapon
 
 
 class WeaponMasteryCombatTests(TestCase):

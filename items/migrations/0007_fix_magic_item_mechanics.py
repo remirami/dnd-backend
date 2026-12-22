@@ -4,7 +4,6 @@ import re
 
 def fix_magic_items_mechanics(apps, schema_editor):
     MagicItem = apps.get_model('items', 'MagicItem')
-    Item = apps.get_model('items', 'Item')
 
     for m in MagicItem.objects.all():
         name = m.name or ''

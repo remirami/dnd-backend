@@ -170,8 +170,9 @@ class GrapplingTests(TestCase):
         self.assertIn('target_total', response.data)
     
     def test_cannot_grapple_when_action_used(self):
-        """Test cannot grapple after using action"""
+        """Test cannot grapple after using action, with no attacks left"""
         self.grappler.action_used = True
+        self.grappler.attacks_remaining = 0
         self.grappler.save()
         
         response = self.client.post(

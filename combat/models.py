@@ -1,5 +1,4 @@
 import random
-import re
 
 from django.contrib.auth.models import User
 from django.core.validators import MaxValueValidator, MinValueValidator
@@ -969,18 +968,6 @@ class CombatParticipant(models.Model):
                         return True
 
         return False
-
-    def get_creature_type(self) -> str:
-        """
-        Return the creature type of this participant in lowercase (e.g. 'beast', 'dragon', 'undead', 'humanoid').
-        """
-        if self.encounter_enemy and hasattr(self.encounter_enemy, 'enemy') and self.encounter_enemy.enemy:
-            return (self.encounter_enemy.enemy.creature_type or 'humanoid').lower().strip()
-        enemy = self.resolve_enemy()
-        if enemy and hasattr(enemy, 'creature_type') and enemy.creature_type:
-            return enemy.creature_type.lower().strip()
-        # For characters, races define creature type; 5e default is 'humanoid'
-        return 'humanoid'
 
     def get_favored_enemies(self) -> list:
         """

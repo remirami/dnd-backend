@@ -13,14 +13,10 @@ from characters.models import Character, CharacterClass, CharacterRace, Characte
 from combat.models import CombatParticipant, CombatSession, ParticipantPosition
 from combat.views.session_views import CombatSessionViewSet
 from combat.high_tier_passives import (
-    get_aura_of_protection_bonus,
-    is_protected_by_aura_of_courage,
     apply_reliable_talent,
     apply_indomitable_might,
-    check_relentless_rage,
-    reset_relentless_rage_dc,
 )
-from combat.utils import calculate_ability_check, calculate_saving_throw
+from combat.utils import calculate_ability_check
 from combat.condition_effects import is_condition_immune, auto_apply_condition_from_spell
 
 

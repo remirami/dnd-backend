@@ -448,7 +448,7 @@ class MulticlassingTestCase(TestCase):
         """Test API endpoint leveling up into a secondary class"""
         from django.contrib.auth.models import User
         from rest_framework.test import APIClient
-        from characters.models import CharacterStats, CharacterProficiency
+        from characters.models import CharacterStats
 
         user = User.objects.create_user(username='multiclass_tester', password='password123')
         client = APIClient()

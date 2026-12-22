@@ -12,8 +12,6 @@ Supports:
     * Conjure Minor Elementals / Conjure Fey / Conjure Animals (CR beasts & fey)
 """
 
-import math
-import random
 import re
 from bestiary.models import Condition
 from combat.models import CombatAction, CombatParticipant
@@ -323,7 +321,6 @@ def spawn_summon(session, caster, spell_name: str, position_x=None, position_y=N
 
     # Determine stats and token identity
     attacks = []
-    can_fly = False
     speed = spell_def.get('speed', 30)
 
     if spell_type == 'spell_object':
@@ -343,7 +340,6 @@ def spawn_summon(session, caster, spell_name: str, position_x=None, position_y=N
         hp = creature_info.get('hp', 10)
         ac = creature_info.get('ac', 10)
         speed = creature_info.get('speed', 30)
-        can_fly = creature_info.get('can_fly', False)
         attacks = creature_info.get('attacks', [])
 
     # Calculate upcasting bonuses

@@ -1526,7 +1526,6 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
 def _parse_and_roll_damage(damage_str, is_critical=False):
     """Parse dice formula like '2d10+8 piercing' and roll."""
     # Split multi-damage expressions like '2d10+8 piercing + 2d6 fire'
-    parts = damage_str.split('+')
     total = 0
     primary_dtype = 'slashing'
 
@@ -1597,7 +1596,7 @@ def _format_attack_description(result):
             f"dealing {result['damage']} {result['damage_type']} damage.{cond_str}"
         )
         if result.get('undead_fortitude_triggered'):
-            msg += f" | 🧟 Undead Fortitude: Remained at 1 HP!"
+            msg += " | 🧟 Undead Fortitude: Remained at 1 HP!"
         elif result['target_killed']:
             msg += f" {target} falls!"
         return msg
@@ -1653,7 +1652,7 @@ def _execute_ai_movement(session, participant, target, attack=None, preferred_mo
     )
     if not action_obj and attack and any(term in attack.get('name', '').lower() for term in ['bow', 'crossbow', 'dart', 'sling', 'blowgun', 'ranged', 'ray', 'blast', 'javelin', 'rock']):
         parsed_is_melee = False
-        normal_r, max_r = 60, 120
+        normal_r = 60
 
     if preferred_mode == 'melee':
         is_melee = True
@@ -1910,7 +1909,6 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
                 affected_summaries.append(f"{t.get_name()} saved (took {t_dmg} dmg)")
 
         # Reposition boss
-        old_x, old_y = boss.position_x, boss.position_y
         if boss.position_x != 0 or boss.position_y != 0:
             boss.position_x = min(40, max(5, boss.position_x + random.choice([-10, 10])))
             boss.position_y = min(30, max(5, boss.position_y + random.choice([-10, 10])))
@@ -1921,7 +1919,7 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
             f"({boss.legendary_actions_remaining} legendary actions left). "
             + (", ".join(affected_summaries) if affected_summaries else "Beats wings violently!")
         )
-        combat_action = CombatAction.objects.create(
+        CombatAction.objects.create(
             combat_session=session,
             actor=boss,
             action_type='legendary_action',
@@ -1964,7 +1962,7 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
         f"({'HIT for ' + str(dmg_dealt) + ' damage' if hit else 'MISSED'}) "
         f"({boss.legendary_actions_remaining} legendary actions left)"
     )
-    combat_action = CombatAction.objects.create(
+    CombatAction.objects.create(
         combat_session=session,
         actor=boss,
         target=target,
