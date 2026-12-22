@@ -9,5 +9,8 @@ Content data (spells, monsters, items) is sourced from the [Open5e API](https://
 ## Condition immunities
 The monster condition immunities in `bestiary/condition_immunities.py` are material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License available at https://creativecommons.org/licenses/by/4.0/legalcode. They were taken from the `@opencharacter/5e-srd-5.2` package (CC-BY-4.0) and rearranged by monster.
 
+## Monsters
+The monsters in `bestiary/data/srd_5_2_monsters.json` are material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License available at https://creativecommons.org/licenses/by/4.0/legalcode. They were taken from the `@opencharacter/5e-srd-5.2` package (CC-BY-4.0) and rearranged to fit this project's database.
+
 ## Disclaimer
 This project is not affiliated with, endorsed, sponsored, or specifically approved by Wizards of the Coast LLC. "Wizards of the Coast", "Dungeons & Dragons", and their logos are trademarks of Wizards of the Coast LLC in the United States and other countries.
