@@ -1316,6 +1316,14 @@ class CombatParticipant(models.Model):
             return any(c.name.lower() == name.lower() for c in self.conditions.all())
         return self.conditions.filter(name__iexact=name).exists()
 
+    def apply_condition(self, condition, is_magical=True):
+        """Add a condition unless this participant is immune to it. Returns whether it was added."""
+        from combat.condition_effects import is_condition_immune
+        if is_condition_immune(self, condition.name, is_magical=is_magical):
+            return False
+        self.conditions.add(condition)
+        return True
+
     def is_incapacitated(self):
         """Check if participant has any condition that causes the incapacitated state."""
         incapacitating = {'incapacitated', 'paralyzed', 'petrified', 'stunned', 'unconscious'}
@@ -1398,7 +1406,10 @@ class CombatParticipant(models.Model):
 
     def set_exhaustion_level(self, level: int) -> int:
         """Set exhaustion level, synchronize exhaustion condition, and handle 10-level death."""
+        from combat.condition_effects import is_condition_immune
         lvl = min(10, max(0, int(level)))
+        if lvl > 0 and is_condition_immune(self, 'exhaustion'):
+            lvl = 0
         self.exhaustion_level = lvl
         
         # Synchronize conditions M2M
@@ -2903,14 +2914,13 @@ class CombatParticipant(models.Model):
 
         from bestiary.models import Condition
         prone_cond, _ = Condition.objects.get_or_create(name='prone')
-        if not self.conditions.filter(name='prone').exists():
-            self.conditions.add(prone_cond)
+        landed_prone = self.apply_condition(prone_cond)
 
         msg = f"📉 {self.get_name()} fell {fall_dist} ft from the sky"
         if fall_dmg > 0:
-            msg += f", taking {fall_dmg} falling damage ({dice_count}d6) and crashing prone!"
+            msg += f", taking {fall_dmg} falling damage ({dice_count}d6)" + (" and crashing prone!" if landed_prone else "!")
         else:
-            msg += " and landed prone!"
+            msg += " and landed prone!" if landed_prone else " and landed!"
 
         if session:
             from combat.models import CombatAction

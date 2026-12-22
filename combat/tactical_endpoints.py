@@ -295,6 +295,13 @@ def grapple_endpoint(self, request, pk=None):
             status=http_status.HTTP_400_BAD_REQUEST
         )
 
+    from combat.condition_effects import is_condition_immune
+    if is_condition_immune(target, 'grappled'):
+        return Response(
+            {"error": f"{target.get_name()} is immune to being grappled."},
+            status=http_status.HTTP_400_BAD_REQUEST
+        )
+
     # Check melee reach if coordinates are present
     has_coords = (grappler.position_x != 0 or grappler.position_y != 0 or target.position_x != 0 or target.position_y != 0)
     if has_coords:
@@ -347,7 +354,7 @@ def grapple_endpoint(self, request, pk=None):
             target.altitude = 0
             target.is_flying = False
             prone_cond, _ = Condition.objects.get_or_create(name='Prone')
-            target.conditions.add(prone_cond)
+            target.apply_condition(prone_cond)
 
         target.save()
         
@@ -630,7 +637,7 @@ def pin_endpoint(self, request, pk=None):
     if success:
         restrained_cond, _ = Condition.objects.get_or_create(name='Restrained')
         grappler.conditions.add(restrained_cond)
-        target.conditions.add(restrained_cond)
+        target_restrained = target.apply_condition(restrained_cond)
 
         if not isinstance(grappler.feature_uses, dict):
             grappler.feature_uses = {}
@@ -642,7 +649,11 @@ def pin_endpoint(self, request, pk=None):
         grappler.save(update_fields=['action_used', 'attacks_remaining', 'feature_uses'])
         target.save(update_fields=['feature_uses'])
 
-        desc = f"📌 Grappler Feat Pin! {grappler.get_name()} pins {target.get_name()} (Athletics {grappler_total} vs {target_total})! Both {grappler.get_name()} and {target.get_name()} are now RESTRAINED until the grapple ends."
+        desc = f"📌 Grappler Feat Pin! {grappler.get_name()} pins {target.get_name()} (Athletics {grappler_total} vs {target_total})! " + (
+            f"Both {grappler.get_name()} and {target.get_name()} are now RESTRAINED until the grapple ends."
+            if target_restrained else
+            f"{target.get_name()} is immune to being Restrained, so only {grappler.get_name()} is RESTRAINED."
+        )
     else:
         grappler.save(update_fields=['action_used', 'attacks_remaining'])
         desc = f"📌 {grappler.get_name()} attempts to pin {target.get_name()}, but fails! (Athletics {grappler_total} vs {target_total}). Grapple remains active."

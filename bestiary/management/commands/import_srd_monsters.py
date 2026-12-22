@@ -8,6 +8,7 @@ import json
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
+from bestiary.condition_immunities import add_condition_immunities
 from bestiary.models import (
     Condition,
     DamageType,
@@ -16,6 +17,7 @@ from bestiary.models import (
     EnemyAction,
     EnemyActionDamage,
     EnemyAttack,
+    EnemyConditionImmunity,
     EnemyLegendaryAction,
     EnemyMultiattack,
     EnemyStats,
@@ -301,5 +303,7 @@ class Command(BaseCommand):
                     )
 
                 imported_count += 1
+
+            add_condition_immunities(Enemy.objects.all(), Condition, EnemyConditionImmunity)
 
         self.stdout.write(self.style.SUCCESS(f"Finished! Imported/updated {imported_count} SRD monsters with full structured actions."))

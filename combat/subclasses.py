@@ -285,10 +285,13 @@ def resolve_open_hand_technique(
         save_total = save_roll + dex_mod
         if save_total < dc:
             prone_cond, _ = Condition.objects.get_or_create(name='Prone', defaults={'description': 'Prone condition'})
-            target.conditions.add(prone_cond)
-            result['success'] = True
-            result['target_prone'] = True
-            result['annotation'] = f"🥋 Open Hand Technique: Target knocked PRONE (failed DC {dc} DEX save, rolled {save_total})!"
+            knocked_prone = target.apply_condition(prone_cond)
+            result['success'] = knocked_prone
+            result['target_prone'] = knocked_prone
+            result['annotation'] = (
+                f"🥋 Open Hand Technique: Target knocked PRONE (failed DC {dc} DEX save, rolled {save_total})!"
+                if knocked_prone else "🛡️ Open Hand Technique: Target is immune to being knocked prone!"
+            )
         else:
             result['annotation'] = f"🥋 Open Hand Technique: Target resisted knockdown (saved vs DC {dc} DEX, rolled {save_total})!"
 

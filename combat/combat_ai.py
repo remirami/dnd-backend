@@ -1899,12 +1899,12 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
             t_dmg = dmg // 2 if saved else dmg
             t.take_damage(t_dmg, damage_type='bludgeoning')
             if not saved:
-                t.conditions.add(prone_cond)
-                if getattr(t, 'is_flying', False):
+                knocked_prone = t.apply_condition(prone_cond)
+                if knocked_prone and getattr(t, 'is_flying', False):
                     fall_dmg, fall_msg = t.handle_flying_fall(session)
                     if fall_msg:
                         affected_summaries.append(fall_msg)
-                affected_summaries.append(f"{t.get_name()} took {t_dmg} bludgeoning and was knocked prone")
+                affected_summaries.append(f"{t.get_name()} took {t_dmg} bludgeoning" + (" and was knocked prone" if knocked_prone else ""))
             else:
                 affected_summaries.append(f"{t.get_name()} saved (took {t_dmg} dmg)")
 

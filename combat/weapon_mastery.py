@@ -179,10 +179,9 @@ def apply_mastery_on_hit(
         save_total = save_roll + con_mod
         if save_total < topple_dc:
             prone_cond = Condition.objects.filter(name__iexact='Prone').first()
-            if prone_cond:
-                target.conditions.add(prone_cond)
-            result['target_toppled'] = True
-            result['annotation'] = f"🤼 Topple: Target knocked PRONE (failed DC {topple_dc} CON save, rolled {save_total})!"
+            toppled = bool(prone_cond) and target.apply_condition(prone_cond)
+            result['target_toppled'] = toppled
+            result['annotation'] = f"🛡️ Topple: {target.get_name()} is immune to being knocked prone!" if not toppled else f"🤼 Topple: Target knocked PRONE (failed DC {topple_dc} CON save, rolled {save_total})!"
         else:
             result['annotation'] = f"🤼 Topple: Target resisted knock down (saved vs DC {topple_dc}, rolled {save_total})!"
 
