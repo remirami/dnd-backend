@@ -173,7 +173,7 @@ def apply_mastery_on_hit(
 
     elif mastery == 'Topple':
         topple_dc = 8 + proficiency_bonus + ability_mod
-        con_mod = target.get_ability_modifier('CON')
+        con_mod = target.get_save_modifier('CON')
         from combat.utils import roll_d20
         save_roll, _ = roll_d20(advantage=False, lucky=getattr(target, 'has_lucky_trait', lambda: False)())
         save_total = save_roll + con_mod

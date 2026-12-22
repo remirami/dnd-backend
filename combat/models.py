@@ -1580,6 +1580,29 @@ class CombatParticipant(models.Model):
                 return ability_map.get(ability, 0)
         return 0
     
+    def is_proficient_in_save(self, ability) -> bool:
+        """
+        Check if this participant's character is proficient in saving throws for an ability.
+        Saves come from the character's first class only (multiclassing grants no extra saves),
+        plus any saving throw proficiency recorded on the character.
+        """
+        if not self.character or not ability:
+            return False
+        ability = ability.strip().upper()
+        class_saves = getattr(self.character.character_class, 'saving_throw_proficiencies', '') or ''
+        if ability in [save.strip().upper() for save in class_saves.split(',')]:
+            return True
+        return self.character.proficiencies.filter(
+            proficiency_type='saving_throw', ability_score__iexact=ability
+        ).exists()
+
+    def get_save_modifier(self, ability) -> int:
+        """Get the saving throw modifier for an ability: ability modifier plus proficiency if proficient."""
+        modifier = self.get_ability_modifier(ability)
+        if self.is_proficient_in_save(ability):
+            modifier += self.character.proficiency_bonus
+        return modifier
+
     def get_equipped_weapon(self, slot='main_hand'):
         """Get equipped weapon from character inventory"""
         if not self.character:
@@ -2707,7 +2730,7 @@ class CombatParticipant(models.Model):
                 self.feature_uses.pop('instant_death', None)
                 self.feature_uses.pop('is_dead', None)
             try:
-                self.conditions.filter(name__iexact='unconscious').delete()
+                self.conditions.remove(*self.conditions.filter(name__iexact='unconscious'))
             except Exception:
                 pass
         self.save()
@@ -2993,7 +3016,7 @@ class CombatParticipant(models.Model):
             self.feature_uses['is_stable'] = False
             # Remove unconscious condition
             try:
-                self.conditions.filter(name__iexact='unconscious').delete()
+                self.conditions.remove(*self.conditions.filter(name__iexact='unconscious'))
             except Exception:
                 pass
             self.save()
@@ -3057,9 +3080,7 @@ class CombatParticipant(models.Model):
         roll, _ = roll_d20(advantage=has_war_caster_adv, lucky=self.has_lucky_trait())
         con_mod = self.get_ability_modifier('CON')
         proficiency_bonus = self.character.proficiency_bonus if self.character else 2
-        proficiency = False
-        if self.character and hasattr(self.character, 'saving_throw_proficiencies') and self.character.saving_throw_proficiencies:
-            proficiency = 'con' in [s.lower() for s in self.character.saving_throw_proficiencies]
+        proficiency = self.is_proficient_in_save('CON')
         
         aura_bonus = self.get_aura_of_protection_bonus()
         save_total, _ = calculate_saving_throw(roll, con_mod, proficiency_bonus, proficiency, other_modifiers=aura_bonus)

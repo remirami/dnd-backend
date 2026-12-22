@@ -271,9 +271,7 @@ def resolve_movement_hazards(participant, distance_moved: int, hazards: list) ->
             if save_type:
                 save_roll, _ = roll_d20()
                 con_or_dex_mod = participant.get_ability_modifier(save_type)
-                prof = False
-                if participant.character and hasattr(participant.character, 'saving_throw_proficiencies') and participant.character.saving_throw_proficiencies:
-                    prof = save_type.lower() in [s.lower() for s in participant.character.saving_throw_proficiencies]
+                prof = participant.is_proficient_in_save(save_type)
                 prof_bonus = participant.character.proficiency_bonus if participant.character else 2
                 aura_bonus = getattr(participant, 'get_aura_of_protection_bonus', lambda: 0)()
                 save_total, _ = calculate_saving_throw(save_roll, con_or_dex_mod, prof_bonus, prof, other_modifiers=aura_bonus)
