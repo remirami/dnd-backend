@@ -258,13 +258,10 @@ def is_condition_immune(participant, condition_name, is_magical: bool = True):
             return True
 
 
-    if participant.encounter_enemy:
-        try:
-            return participant.encounter_enemy.enemy.condition_immunities.filter(
-                condition__name__iexact=str(condition_name).strip()
-            ).exists()
-        except Exception:
-            return False
+    # Practice and gauntlet monsters have no encounter entry; resolve_enemy finds them by name
+    enemy = participant.resolve_enemy() if hasattr(participant, 'resolve_enemy') else None
+    if enemy:
+        return enemy.condition_immunities.filter(condition__name__iexact=clean_cond).exists()
     return False
 
 

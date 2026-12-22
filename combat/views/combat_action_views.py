@@ -2107,14 +2107,18 @@ class CombatActionMixin:
             stunned = False
             if target_hp <= 150:
                 stunned = True
+                immune = False
                 try:
                     from bestiary.models import Condition
                     c_stun = Condition.objects.filter(name__iexact='stunned').first()
                     if c_stun:
-                        target.conditions.add(c_stun)
+                        immune = not target.apply_condition(c_stun)
                 except Exception:
                     pass
                 pws_desc = f"⚡ {caster.get_name()} speaks Power Word Stun! {target.get_name()} ({target_hp} HP ≤ 150) is stunned!"
+                if immune:
+                    stunned = False
+                    pws_desc = f"🛡️ {caster.get_name()} speaks Power Word Stun, but {target.get_name()} is immune to being stunned!"
             else:
                 pws_desc = f"{caster.get_name()} speaks Power Word Stun on {target.get_name()}, but they have {target_hp} HP (>150 HP) and are unaffected!"
 
@@ -3565,14 +3569,14 @@ class CombatActionMixin:
                         destroyed_count += 1
                         results.append(f"💀 {u.get_name()} (CR {cr_val}) failed save ({r}+{wis_mod}={save_total} vs DC {spell_dc}) and is OBLITERATED by Destroy Undead!")
                     else:
-                        u.conditions.add(frightened_cond)
+                        frightened = u.apply_condition(frightened_cond)
                         if not isinstance(u.feature_uses, dict):
                             u.feature_uses = {}
                         u.feature_uses['is_turned'] = True
                         u.feature_uses['turned_by'] = actor.id
                         u.save(update_fields=['feature_uses'])
                         turned_count += 1
-                        results.append(f"⚡ {u.get_name()} failed save ({r}+{wis_mod}={save_total} vs DC {spell_dc}) and is TURNED (Frightened for 1 min or until damaged)!")
+                        results.append(f"⚡ {u.get_name()} failed save ({r}+{wis_mod}={save_total} vs DC {spell_dc}) and is TURNED (" + ("Frightened for 1 min or until damaged" if frightened else "but immune to Frightened") + ")!")
                 else:
                     saved_count += 1
                     results.append(f"🛡️ {u.get_name()} succeeded save ({r}+{wis_mod}={save_total} vs DC {spell_dc}) and resists.")
@@ -3736,14 +3740,14 @@ class CombatActionMixin:
                 save_total = r + wis_mod
                 
                 if save_total < spell_dc:
-                    t.conditions.add(frightened_cond)
+                    frightened = t.apply_condition(frightened_cond)
                     if not isinstance(t.feature_uses, dict):
                         t.feature_uses = {}
                     t.feature_uses['is_turned'] = True
                     t.feature_uses['turned_by'] = actor.id
                     t.save(update_fields=['feature_uses'])
                     turned_count += 1
-                    results.append(f"⚡ {t.get_name()} failed save ({r}+{wis_mod}={save_total} vs DC {spell_dc}) and is TURNED!")
+                    results.append(f"⚡ {t.get_name()} failed save ({r}+{wis_mod}={save_total} vs DC {spell_dc}) and is TURNED" + ("!" if frightened else " (but immune to Frightened)!"))
                 else:
                     saved_count += 1
                     results.append(f"🛡️ {t.get_name()} succeeded save ({r}+{wis_mod}={save_total} vs DC {spell_dc}) and resists.")
@@ -3971,8 +3975,10 @@ class CombatActionMixin:
             actor.save(update_fields=['feature_uses'])
             
             stunned_cond, _ = Condition.objects.get_or_create(name='stunned')
-            if total_save < ki_dc:
-                target_creature.conditions.add(stunned_cond)
+            if total_save < ki_dc and not target_creature.apply_condition(stunned_cond):
+                desc = f"🛡️ {actor.get_name()} attempts Stunning Strike, but {target_creature.get_name()} is immune to being stunned!"
+                stun_success = False
+            elif total_save < ki_dc:
                 desc = f"⚡ {actor.get_name()} channels Ki into a Stunning Strike! {target_creature.get_name()} failed CON save ({r}+{con_mod}={total_save} vs DC {ki_dc}) and is STUNNED until end of next turn!"
                 stun_success = True
             else:

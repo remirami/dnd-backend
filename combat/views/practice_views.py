@@ -98,6 +98,7 @@ class CombatPracticeMixin:
                 participant = CombatParticipant.objects.create(
                     combat_session=session,
                     participant_type='enemy',
+                    name=enemy_data.get('name') or enemy.name,
                     encounter_enemy=None,
                     initiative=0,
                     current_hp=hp,

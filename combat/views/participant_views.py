@@ -327,7 +327,7 @@ class CombatParticipantViewSet(viewsets.ModelViewSet):
                 from bestiary.models import Condition
                 try:
                     cond = Condition.objects.get(name=condition)
-                    participant.conditions.add(cond)
+                    participant.apply_condition(cond)
                 except Condition.DoesNotExist:
                     pass
             
@@ -378,7 +378,11 @@ class CombatParticipantViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
         
-        participant.conditions.add(condition)
+        if not participant.apply_condition(condition, is_magical=False):
+            return Response(
+                {"error": f"{participant.get_name()} is immune to {condition.get_name_display()}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
         
         # Create condition application record
         session = participant.combat_session

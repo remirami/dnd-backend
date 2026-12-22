@@ -635,8 +635,8 @@ def command_summon_action(session, caster, summon: CombatParticipant, command_ty
                 t_roll, _ = roll_d20()
                 if (t_roll + target_str_mod) < prone_dc:
                     prone_cond, _ = Condition.objects.get_or_create(name='Prone')
-                    target.conditions.add(prone_cond)
-                    effect_str = f" [Knocked Prone! (DC {prone_dc} STR save failed)]"
+                    if target.apply_condition(prone_cond):
+                        effect_str = f" [Knocked Prone! (DC {prone_dc} STR save failed)]"
 
             desc = (
                 f"⚔️ {summon.get_name()} attacks {target.get_name()} with {atk_data.get('name', 'Attack')}! "
