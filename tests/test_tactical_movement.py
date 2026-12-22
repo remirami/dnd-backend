@@ -19,6 +19,7 @@ class TacticalMovementTests(TestCase):
 
         self.encounter = Encounter.objects.create(name='Grid Arena')
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=self.encounter,
             status='active',
             current_round=1,
@@ -199,6 +200,7 @@ class TacticalMovementTests(TestCase):
     def test_initialize_grid_positions_on_start(self):
         """Starting a combat session deploys heroes to Left (X=10) and enemies to Right (X=35)."""
         new_session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=self.encounter,
             status='preparing'
         )

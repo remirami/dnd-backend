@@ -7,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from characters.models import Character
+from combat.access import sessions_for
 from combat.models import CombatSession
 from encounters.models import Encounter
 
@@ -412,7 +413,7 @@ class CampaignViewSet(viewsets.ModelViewSet):
         combat_session = None
         if combat_session_id:
             try:
-                combat_session = CombatSession.objects.get(pk=combat_session_id)
+                combat_session = sessions_for(request.user).get(pk=combat_session_id)
             except CombatSession.DoesNotExist:
                 return Response(
                     {"error": "Combat session not found"},

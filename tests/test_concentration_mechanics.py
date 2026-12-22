@@ -49,6 +49,7 @@ class ConcentrationCheckTests(TestCase):
         # Create combat
         encounter = Encounter.objects.create(name="Test Encounter")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active',
             current_round=1
@@ -293,7 +294,7 @@ class MultipleConcentrationTests(TestCase):
         )
         
         encounter = Encounter.objects.create(name="Test Encounter")
-        self.session = CombatSession.objects.create(encounter=encounter, status='active')
+        self.session = CombatSession.objects.create(created_by=self.user, encounter=encounter, status='active')
         
         self.participant1 = CombatParticipant.objects.create(
             combat_session=self.session,

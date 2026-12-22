@@ -1,6 +1,6 @@
 from django.test import TestCase
 from django.contrib.auth.models import User
-from rest_framework.test import APIRequestFactory
+from core.testing import AuthenticatedRequestFactory
 import unittest.mock as mock
 
 from bestiary.models import Enemy, EnemyStats, Condition
@@ -25,9 +25,9 @@ class WeaponMasteryCombatTests(TestCase):
     """
 
     def setUp(self):
-        self.factory = APIRequestFactory()
         self.user = User.objects.create_user(username='mastery_tester', password='password123')
-        self.session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        self.factory = AuthenticatedRequestFactory(self.user)
+        self.session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
 
         self.fighter_class = CharacterClass.objects.create(name='fighter', hit_dice='d10', primary_ability='STR')
         self.race = CharacterRace.objects.create(name='human', size='M', speed=30)

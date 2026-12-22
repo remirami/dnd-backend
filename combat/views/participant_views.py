@@ -6,10 +6,12 @@ hazard, condition, and concentration endpoints.
 """
 import logging
 
-from rest_framework import status, viewsets
+from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from combat.access import owned_by, sessions_for
 from combat.environmental_effects import calculate_movement_cost
 from combat.models import (
     CombatAction,
@@ -28,6 +30,29 @@ class CombatParticipantViewSet(viewsets.ModelViewSet):
     """API endpoint for managing combat participants"""
     queryset = CombatParticipant.objects.all()
     serializer_class = CombatParticipantSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return owned_by(super().get_queryset(), self.request.user, 'combat_session__created_by')
+
+    def _validate_links(self, serializer):
+        """Reject writes that would reach into a combat session the user does not own."""
+        data = serializer.validated_data
+        session = data.get('combat_session') or serializer.instance.combat_session
+        if not sessions_for(self.request.user).filter(pk=session.pk).exists():
+            raise ValidationError({"combat_session": "Combat session not found"})
+
+        grappler = data.get('grappled_by') or getattr(serializer.instance, 'grappled_by', None)
+        if grappler and grappler.combat_session_id != session.pk:
+            raise ValidationError({"grappled_by": "Grappler must be in the same combat session"})
+
+    def perform_create(self, serializer):
+        self._validate_links(serializer)
+        serializer.save()
+
+    def perform_update(self, serializer):
+        self._validate_links(serializer)
+        serializer.save()
     
     @action(detail=True, methods=['post'])
     def damage(self, request, pk=None):

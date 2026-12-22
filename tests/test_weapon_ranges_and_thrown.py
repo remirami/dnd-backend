@@ -66,6 +66,7 @@ class WeaponRangesAndThrownTestCase(TestCase):
         from encounters.models import Encounter
         self.encounter = Encounter.objects.create(name='Range Range Combat')
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=self.encounter,
             status='active',
             current_round=1,

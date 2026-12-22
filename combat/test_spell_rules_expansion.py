@@ -113,6 +113,7 @@ class SpellRulesExpansionTests(TestCase):
 
         # Combat Session
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             status='active',
             current_round=1,
             current_turn_index=0,

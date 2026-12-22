@@ -1,6 +1,6 @@
 from django.test import TestCase
 from django.contrib.auth.models import User
-from rest_framework.test import APIRequestFactory
+from core.testing import AuthenticatedRequestFactory
 
 from bestiary.models import Enemy, EnemyStats
 from characters.models import Character, CharacterClass, CharacterRace, CharacterStats
@@ -11,9 +11,9 @@ from items.models import DamageType, Weapon
 
 class ClassFeaturesCombatTests(TestCase):
     def setUp(self):
-        self.factory = APIRequestFactory()
         self.user = User.objects.create_user(username='barbarian_tester', password='password123')
-        self.session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        self.factory = AuthenticatedRequestFactory(self.user)
+        self.session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
 
         # Damage types
         self.slashing, _ = DamageType.objects.get_or_create(name='Slashing')
@@ -602,7 +602,7 @@ class ClassFeaturesCombatTests(TestCase):
         from characters.models import CharacterFeature, CharacterItem
         import unittest.mock as mock
 
-        session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
         fighter_class, _ = CharacterClass.objects.get_or_create(name='fighter', defaults={'hit_dice': 'd10', 'primary_ability': 'STR'})
         char = Character.objects.create(name='Robin', user=self.user, level=2, character_class=fighter_class, race=self.race)
         CharacterStats.objects.create(character=char, hit_points=20, max_hit_points=20, strength=10, dexterity=16, armor_class=13)
@@ -668,7 +668,7 @@ class ClassFeaturesCombatTests(TestCase):
         from items.models import Armor, ItemCategory
         from characters.inventory_management import recalculate_armor_class
 
-        session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
         armor_cat, _ = ItemCategory.objects.get_or_create(name='Armor')
         chain_mail = Armor.objects.create(name='Chain Mail', category=armor_cat, armor_type='heavy', base_ac=16)
 
@@ -706,7 +706,7 @@ class ClassFeaturesCombatTests(TestCase):
         from items.models import Armor, ItemCategory
         import unittest.mock as mock
 
-        session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
         fighter_class, _ = CharacterClass.objects.get_or_create(name='fighter', defaults={'hit_dice': 'd10', 'primary_ability': 'STR'})
         char = Character.objects.create(name='Swordsman', user=self.user, level=2, character_class=fighter_class, race=self.race)
         CharacterStats.objects.create(character=char, hit_points=20, max_hit_points=20, strength=16, dexterity=10, armor_class=15)
@@ -768,7 +768,7 @@ class ClassFeaturesCombatTests(TestCase):
         from characters.models import CharacterFeature, CharacterItem
         import unittest.mock as mock
 
-        session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
         fighter_class, _ = CharacterClass.objects.get_or_create(name='fighter', defaults={'hit_dice': 'd10', 'primary_ability': 'STR'})
         char = Character.objects.create(name='Mauler', user=self.user, level=2, character_class=fighter_class, race=self.race)
         CharacterStats.objects.create(character=char, hit_points=20, max_hit_points=20, strength=16, dexterity=10, armor_class=14)

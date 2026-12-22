@@ -11,6 +11,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from characters.models import Character
+from combat.access import usable_characters
 from combat.models import CombatParticipant, CombatSession
 
 logger = logging.getLogger('combat')
@@ -42,6 +43,7 @@ class CombatPracticeMixin:
         
         # Create practice session
         session = CombatSession.objects.create(
+            created_by=request.user,
             encounter=None,
             is_practice=True,
             status='preparing',
@@ -54,11 +56,7 @@ class CombatPracticeMixin:
         # Add characters
         for char_id in character_ids:
             try:
-                if request.user and request.user.is_authenticated and not request.user.is_staff:
-                    from django.db.models import Q
-                    character = Character.objects.filter(pk=char_id).filter(Q(user=request.user) | Q(user__isnull=True)).get()
-                else:
-                    character = Character.objects.get(pk=char_id)
+                character = usable_characters(Character.objects.all(), request.user).get(pk=char_id)
                 if not hasattr(character, 'stats'):
                     continue
                 

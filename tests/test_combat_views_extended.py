@@ -44,6 +44,7 @@ class InitiativeTests(TestCase):
         # Create combat
         encounter = Encounter.objects.create(name="Test Combat")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active'
         )
@@ -71,6 +72,7 @@ class InitiativeTests(TestCase):
     def test_roll_initiative_no_participants(self):
         """Test rolling initiative with no participants"""
         empty_session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=self.session.encounter,
             status='active'
         )
@@ -131,6 +133,7 @@ class TurnManagementTests(TestCase):
         # Create combat
         encounter = Encounter.objects.create(name="Test Combat")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active',
             current_round=1,
@@ -322,6 +325,7 @@ class AttackTests(TestCase):
         # Create combat
         encounter = Encounter.objects.create(name="Combat")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active',
             current_round=1,
@@ -470,6 +474,7 @@ class SavingThrowTests(TestCase):
         # Create combat
         encounter = Encounter.objects.create(name="Test")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active'
         )
@@ -571,6 +576,7 @@ class CombatStatsTests(TestCase):
         # Create combat
         encounter = Encounter.objects.create(name="Test Combat")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active',
             current_round=3

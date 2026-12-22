@@ -8,11 +8,12 @@ next_turn, and end. All other actions are inherited from mixins.
 import logging
 
 from django.utils import timezone
-from rest_framework import status, viewsets
+from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from characters.models import Character
+from combat.access import sessions_for, usable_characters
 from combat.models import CombatParticipant, CombatSession
 from combat.serializers import (
     CombatParticipantSerializer,
@@ -47,6 +48,7 @@ class CombatSessionViewSet(
 ):
     """API endpoint for managing combat sessions"""
     serializer_class = CombatSessionSerializer
+    permission_classes = [permissions.IsAuthenticated]
     throttle_classes = [CombatActionThrottle]
 
     MAX_ACTIVE_COMBATS_PER_USER = 2
@@ -65,19 +67,14 @@ class CombatSessionViewSet(
         return self.get_serializer(fresh).data
 
     def get_queryset(self):
-        qs = CombatSession.objects.all().select_related('encounter')
-        if self.request.user and self.request.user.is_authenticated:
-            if not self.request.user.is_staff:
-                from django.db.models import Q
-                qs = qs.filter(Q(created_by=self.request.user) | Q(created_by__isnull=True))
+        qs = sessions_for(self.request.user).select_related('encounter')
         if self.action == 'list':
-            # Purge any abandoned empty preparing sessions for authenticated users
-            if self.request.user and self.request.user.is_authenticated:
-                CombatSession.objects.filter(
-                    created_by=self.request.user,
-                    status='preparing',
-                    participants__isnull=True
-                ).delete()
+            # Purge the user's abandoned empty preparing sessions
+            CombatSession.objects.filter(
+                created_by=self.request.user,
+                status='preparing',
+                participants__isnull=True
+            ).delete()
             return qs.exclude(
                 status='preparing',
                 participants__isnull=True
@@ -139,13 +136,12 @@ class CombatSessionViewSet(
 
     def perform_create(self, serializer):
         """Handle creation with optional encounter and per-user limits"""
-        user = self.request.user if (self.request.user and self.request.user.is_authenticated) else None
+        user = self.request.user
         auto_delete_oldest = self.request.data.get('auto_delete_oldest', False)
         if isinstance(auto_delete_oldest, str):
             auto_delete_oldest = auto_delete_oldest.lower() in ('true', '1')
 
-        if user:
-            enforce_user_combat_limits(user, auto_delete_oldest=bool(auto_delete_oldest))
+        enforce_user_combat_limits(user, auto_delete_oldest=bool(auto_delete_oldest))
 
         encounter_id = self.request.data.get('encounter_id')
         is_practice = self.request.data.get('is_practice', False)
@@ -285,11 +281,7 @@ class CombatSessionViewSet(
                 )
             
             try:
-                if request.user and request.user.is_authenticated and not request.user.is_staff:
-                    from django.db.models import Q
-                    character = Character.objects.filter(pk=character_id).filter(Q(user=request.user) | Q(user__isnull=True)).get()
-                else:
-                    character = Character.objects.get(pk=character_id)
+                character = usable_characters(Character.objects.all(), request.user).get(pk=character_id)
             except Character.DoesNotExist:
                 return Response(
                     {"error": "Character not found"},

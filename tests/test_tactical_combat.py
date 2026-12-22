@@ -25,6 +25,7 @@ class AOETargetingTests(TestCase):
         
         # Create combat session
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=self.encounter,
             status='active'
         )
@@ -132,7 +133,7 @@ class GrapplingTests(TestCase):
         self.client.force_authenticate(user=self.user)
         
         self.encounter = Encounter.objects.create()
-        self.session = CombatSession.objects.create(encounter=self.encounter, status='active')
+        self.session = CombatSession.objects.create(created_by=self.user, encounter=self.encounter, status='active')
         
         self.grappler = CombatParticipant.objects.create(
             combat_session=self.session,
@@ -215,7 +216,7 @@ class CoverSystemTests(TestCase):
         
         # Fix: Ensure encounter and session are created before participant
         self.encounter = Encounter.objects.create() # Removed name, difficulty, total_xp as they are not strictly needed for basic functionality tests
-        self.session = CombatSession.objects.create(encounter=self.encounter, status='active')
+        self.session = CombatSession.objects.create(created_by=self.user, encounter=self.encounter, status='active')
         
         self.participant = CombatParticipant.objects.create(
             combat_session=self.session,

@@ -92,7 +92,7 @@ class CombatExtraAttackRound1Tests(TestCase):
 
     def test_participant_creation_initializes_extra_attack(self):
         """CombatParticipant should initialize attacks_remaining = 2 upon creation for level 5 Barbarian"""
-        session = CombatSession.objects.create(status='preparing')
+        session = CombatSession.objects.create(created_by=self.user, status='preparing')
         p = CombatParticipant.objects.create(
             combat_session=session,
             participant_type='character',
@@ -106,7 +106,7 @@ class CombatExtraAttackRound1Tests(TestCase):
 
     def test_level_5_fallback_without_feature_record(self):
         """Even if CharacterFeature records are missing, Level 5 Barbarian gets 2 attacks via fallback"""
-        session = CombatSession.objects.create(status='preparing')
+        session = CombatSession.objects.create(created_by=self.user, status='preparing')
         p = CombatParticipant.objects.create(
             combat_session=session,
             participant_type='character',
@@ -120,7 +120,7 @@ class CombatExtraAttackRound1Tests(TestCase):
 
     def test_level_1_has_single_attack(self):
         """Level 1 character gets 1 attack"""
-        session = CombatSession.objects.create(status='preparing')
+        session = CombatSession.objects.create(created_by=self.user, status='preparing')
         p = CombatParticipant.objects.create(
             combat_session=session,
             participant_type='character',
@@ -134,7 +134,7 @@ class CombatExtraAttackRound1Tests(TestCase):
 
     def test_level_11_fighter_has_three_attacks(self):
         """Level 11 Fighter gets 3 attacks"""
-        session = CombatSession.objects.create(status='preparing')
+        session = CombatSession.objects.create(created_by=self.user, status='preparing')
         p = CombatParticipant.objects.create(
             combat_session=session,
             participant_type='character',
@@ -148,7 +148,7 @@ class CombatExtraAttackRound1Tests(TestCase):
 
     def test_round_1_turn_0_extra_attack_lifecycle(self):
         """Full lifecycle: start combat, execute 2 attacks on Round 1, verify action economy and round 2 reset"""
-        session = CombatSession.objects.create(status='preparing')
+        session = CombatSession.objects.create(created_by=self.user, status='preparing')
         p_hero = CombatParticipant.objects.create(
             combat_session=session,
             participant_type='character',

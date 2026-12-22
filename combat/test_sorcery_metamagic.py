@@ -14,7 +14,7 @@ Tests:
 from unittest import mock
 from django.test import TestCase
 from django.contrib.auth.models import User
-from rest_framework.test import APIRequestFactory
+from core.testing import AuthenticatedRequestFactory
 
 from characters.models import Character, CharacterClass, CharacterRace, CharacterStats, CharacterSpell
 from bestiary.models import Enemy, EnemyStats
@@ -24,8 +24,8 @@ from combat.views import CombatSessionViewSet
 
 class SorceryAndMetamagicTests(TestCase):
     def setUp(self):
-        self.factory = APIRequestFactory()
         self.user = User.objects.create_user(username='sorcerer_tester', password='password')
+        self.factory = AuthenticatedRequestFactory(self.user)
 
         # Classes
         self.sorcerer_class = CharacterClass.objects.create(name='sorcerer', hit_dice='d6', primary_ability='CHA')
@@ -34,6 +34,7 @@ class SorceryAndMetamagicTests(TestCase):
 
         # Combat Session
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             status='active',
             current_round=1,
             current_turn_index=0

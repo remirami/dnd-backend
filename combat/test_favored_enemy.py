@@ -1,6 +1,6 @@
 from django.test import TestCase
 from django.contrib.auth.models import User
-from rest_framework.test import APIRequestFactory
+from core.testing import AuthenticatedRequestFactory
 
 from bestiary.models import Enemy, EnemyStats
 from campaigns.models import Campaign
@@ -14,9 +14,9 @@ from items.models import DamageType, Weapon
 
 class FavoredEnemyAndExplorerTests(TestCase):
     def setUp(self):
-        self.factory = APIRequestFactory()
         self.user = User.objects.create_user(username='ranger_tester', password='password123')
-        self.session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        self.factory = AuthenticatedRequestFactory(self.user)
+        self.session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
 
         self.ranger_class = CharacterClass.objects.create(name='ranger', hit_dice='d10', primary_ability='DEX')
         self.race = CharacterRace.objects.create(name='elf', size='M', speed=30)

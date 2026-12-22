@@ -76,6 +76,7 @@ class ConditionApplicationTests(TestCase):
         # Create combat session
         encounter = Encounter.objects.create(name="Test Encounter")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active',
             current_round=1

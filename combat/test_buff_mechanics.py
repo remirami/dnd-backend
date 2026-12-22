@@ -1,6 +1,8 @@
 from django.test import TestCase
 from django.contrib.auth.models import User
-from rest_framework.test import APIRequestFactory, force_authenticate
+from rest_framework.test import force_authenticate
+
+from core.testing import AuthenticatedRequestFactory
 
 from bestiary.models import Condition, Enemy, EnemyStats
 from characters.models import Character, CharacterClass, CharacterRace, CharacterStats, CharacterSpell
@@ -22,9 +24,9 @@ from combat.serializers import CombatParticipantSerializer
 
 class BuffMechanicsCombatTests(TestCase):
     def setUp(self):
-        self.factory = APIRequestFactory()
         self.user = User.objects.create_user(username='buff_tester', password='password123')
-        self.session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        self.factory = AuthenticatedRequestFactory(self.user)
+        self.session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
 
         # Cleric caster
         self.cleric_class = CharacterClass.objects.create(name='cleric', hit_dice='d8', primary_ability='WIS')
@@ -381,7 +383,7 @@ class BuffMechanicsCombatTests(TestCase):
         CharacterSpell.objects.create(
             character=wizard_char, name='Mage Armor', level=1, is_prepared=True
         )
-        wizard_session = CombatSession.objects.create(status='active', current_round=1, current_turn_index=0)
+        wizard_session = CombatSession.objects.create(created_by=self.user, status='active', current_round=1, current_turn_index=0)
         wizard_p = CombatParticipant.objects.create(
             combat_session=wizard_session,
             participant_type='character',

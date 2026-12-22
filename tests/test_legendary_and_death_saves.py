@@ -180,6 +180,7 @@ class LegendaryActionAPITests(TestCase):
         
         encounter = Encounter.objects.create(name="Dragon Encounter")
         self.session = CombatSession.objects.create(
+            created_by=self.user,
             encounter=encounter,
             status='active',
             current_round=1

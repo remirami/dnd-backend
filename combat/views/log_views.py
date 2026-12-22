@@ -3,10 +3,12 @@ Log Views - CombatActionViewSet and CombatLogViewSet.
 
 Read-only viewsets for combat action history and combat log analytics.
 """
-from rest_framework import viewsets
+from django.db.models import Q
+from rest_framework import permissions, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from combat.access import owned_by
 from combat.models import CombatAction, CombatLog
 from combat.serializers import CombatActionSerializer, CombatLogSerializer
 
@@ -15,15 +17,25 @@ class CombatActionViewSet(viewsets.ReadOnlyModelViewSet):
     """API endpoint for viewing combat actions (read-only)"""
     queryset = CombatAction.objects.all()
     serializer_class = CombatActionSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return owned_by(super().get_queryset(), self.request.user, 'combat_session__created_by')
 
 
 class CombatLogViewSet(viewsets.ReadOnlyModelViewSet):
     """API endpoint for viewing combat logs"""
     queryset = CombatLog.objects.all()
     serializer_class = CombatLogSerializer
+    permission_classes = [permissions.IsAuthenticated]
     
     def get_queryset(self):
+        # Own logs, plus logs explicitly shared by their owner
         queryset = CombatLog.objects.all()
+        if not self.request.user.is_staff:
+            queryset = queryset.filter(
+                Q(combat_session__created_by=self.request.user) | Q(is_public=True)
+            )
         session_id = self.request.query_params.get('session', None)
         is_public = self.request.query_params.get('public', None)
         
