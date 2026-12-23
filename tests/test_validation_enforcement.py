@@ -261,13 +261,13 @@ class FeatValidationTests(TestCase):
         
         # Create feats
         self.basic_feat = Feat.objects.create(
-            name='Tough',
+            name='Alert',
             description='Your hit point maximum increases by an amount equal to twice your level',
             minimum_level=1
         )
         
         self.str_feat = Feat.objects.create(
-            name='Heavy Armor Master',
+            name='Grappler',
             description='Reduce damage from nonmagical weapons',
             strength_requirement=13,
             minimum_level=4,
@@ -275,7 +275,7 @@ class FeatValidationTests(TestCase):
         )
         
         self.high_level_feat = Feat.objects.create(
-            name='Epic Boon',
+            name='Savage Attacker',
             description='A gift from the gods',
             minimum_level=10
         )

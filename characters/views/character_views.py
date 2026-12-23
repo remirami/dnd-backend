@@ -7,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from campaigns.utils import calculate_spell_slots
+from core.srd_content import srd_feats, srd_items
 
 from ..equipment_endpoints import add_equipment_endpoints_to_viewset
 from ..hp_endpoints import add_hp_endpoints
@@ -120,7 +121,7 @@ class CharacterViewSet(viewsets.ModelViewSet):
         else:
             preview = bool(preview_raw)
 
-        ruleset_version = request.data.get('ruleset_version', '2024')
+        ruleset_version = '2024'  # new characters always use SRD 5.2
         class_id = request.data.get('character_class_id')
         race_id = request.data.get('race_id')
         character_data = request.data.get('character_data')
@@ -926,10 +927,10 @@ class CharacterViewSet(viewsets.ModelViewSet):
                 )
             
             try:
-                feat = Feat.objects.get(pk=feat_id)
+                feat = srd_feats(Feat.objects.all()).get(pk=feat_id)
             except Feat.DoesNotExist:
                 return Response(
-                    {"error": f"Feat with id {feat_id} not found"},
+                    {"error": f"Feat with id {feat_id} not found in SRD 5.2"},
                     status=status.HTTP_404_NOT_FOUND
                 )
             
@@ -1392,7 +1393,7 @@ class CharacterViewSet(viewsets.ModelViewSet):
         from ..serializers import FeatSerializer
         
         character = self.get_object()
-        all_feats = Feat.objects.all().order_by('name')
+        all_feats = srd_feats(Feat.objects.order_by('name'))
         
         serializer = FeatSerializer(
             all_feats,
@@ -1635,7 +1636,8 @@ class CharacterViewSet(viewsets.ModelViewSet):
             
             from items.models import Item
             try:
-                item = Item.objects.get(pk=item_id)
+                # More of something they already have is fine
+                item = (srd_items(Item.objects.all()) | Item.objects.filter(character_items__character=character)).distinct().get(pk=item_id)
             except Item.DoesNotExist:
                 return Response(
                     {"error": "Item not found"},

@@ -7,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from core.permissions import OwnedParentMixin
+from core.srd_content import srd_backgrounds, srd_species
 
 from ..models import (
     CharacterBackground,
@@ -69,17 +70,9 @@ class CharacterRaceViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = CharacterRaceSerializer
 
     def get_queryset(self):
-        queryset = CharacterRace.objects.all()
-        if self.action == 'retrieve':
-            return queryset
-        ruleset = self.request.query_params.get('ruleset', '2024')
-        
-        if ruleset == '2024':
-            return queryset.filter(source_ruleset__in=['2024', 'all']).order_by('name')
-        elif ruleset == 'all':
-            return queryset.order_by('name')
-        else:
-            return queryset.filter(source_ruleset__in=['2014', 'all']).order_by('name')
+        queryset = CharacterRace.objects.order_by('name')
+        # Existing characters can have others, so only the list of choices is limited
+        return srd_species(queryset) if self.action == 'list' else queryset
 
 
 class CharacterBackgroundViewSet(viewsets.ReadOnlyModelViewSet):
@@ -88,17 +81,9 @@ class CharacterBackgroundViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = CharacterBackgroundSerializer
 
     def get_queryset(self):
-        queryset = CharacterBackground.objects.all()
-        if self.action == 'retrieve':
-            return queryset
-        ruleset = self.request.query_params.get('ruleset', '2024')
-        
-        if ruleset == '2024':
-            return queryset.filter(source_ruleset__in=['2024', 'all']).order_by('name')
-        elif ruleset == 'all':
-            return queryset.order_by('name')
-        else:
-            return queryset.filter(source_ruleset__in=['2014', 'all']).order_by('name')
+        queryset = CharacterBackground.objects.order_by('name')
+        # Existing characters can have others, so only the list of choices is limited
+        return srd_backgrounds(queryset) if self.action == 'list' else queryset
 
 
 

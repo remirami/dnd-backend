@@ -18,6 +18,7 @@ from characters.models import (
 from characters.serializers import CharacterSerializer
 from characters.starting_equipment import get_equipment_pack, get_starting_equipment_for_class
 from characters.starting_spells import get_spell_selection_requirements
+from core.srd_content import srd_backgrounds, srd_species
 from items.models import Item, ItemCategory
 from spells.models import Spell
 
@@ -290,12 +291,12 @@ def generate_random_character_data(
     """
     # 1. Pick Race
     if race_id:
-        race = CharacterRace.objects.get(pk=race_id)
+        race = srd_species(CharacterRace.objects.all()).get(pk=race_id)
     else:
-        race_qs = CharacterRace.objects.filter(source_ruleset__in=[ruleset_version, 'all'])
-        if not race_qs.exists():
-            race_qs = CharacterRace.objects.all()
-        race = random.choice(list(race_qs))
+        species = list(srd_species(CharacterRace.objects.all()))
+        if not species:
+            raise ValueError("The database has no SRD 5.2 species yet")
+        race = random.choice(species)
 
     # 2. Pick Class
     if character_class_id:
@@ -309,10 +310,8 @@ def generate_random_character_data(
     clean_class_name = character_class.name.split('(')[0].strip().lower()
 
     # 3. Pick Background
-    bg_qs = CharacterBackground.objects.filter(source_ruleset__in=[ruleset_version, 'all'])
-    if not bg_qs.exists():
-        bg_qs = CharacterBackground.objects.all()
-    background = random.choice(list(bg_qs)) if bg_qs.exists() else None
+    bg_qs = list(srd_backgrounds(CharacterBackground.objects.all()))
+    background = random.choice(bg_qs) if bg_qs else None
 
     # 4. Roll ability scores (4d6 drop lowest) & assign to class priorities
     rolled_scores = sorted([roll_4d6_drop_lowest() for _ in range(6)], reverse=True)

@@ -19,7 +19,13 @@ from django.core.management import call_command  # noqa: E402
 from rest_framework_simplejwt.tokens import RefreshToken  # noqa: E402
 
 from bestiary.models import Enemy  # noqa: E402
-from characters.models import Character, CharacterClass, CharacterRace, CharacterStats  # noqa: E402
+from characters.models import (  # noqa: E402
+    Character,
+    CharacterBackground,
+    CharacterClass,
+    CharacterRace,
+    CharacterStats,
+)
 
 HEROES = 8  # one for each fight, so that the fights can't affect each other
 
@@ -29,6 +35,11 @@ call_command('import_srd_monsters')
 user = User.objects.create_user('tester', password='browser-fights-only')
 fighter, _ = CharacterClass.objects.get_or_create(name='fighter', defaults={'hit_dice': 'd10'})
 human, _ = CharacterRace.objects.get_or_create(name='human')
+# What can be picked for a new character, next to what no longer can
+for name, ruleset in (('Orc (2024)', '2024'), ('Aasimar (2024)', '2024'), ('half-orc', '2014')):
+    CharacterRace.objects.create(name=name, size='M', source_ruleset=ruleset)
+for name in ('Sage', 'Farmer'):
+    CharacterBackground.objects.create(name=name, source_ruleset='2024')
 heroes = []
 for number in range(1, HEROES + 1):
     hero = Character.objects.create(

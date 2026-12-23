@@ -1,6 +1,7 @@
 from rest_framework import viewsets
 
 from core.permissions import IsStaffOrReadOnly
+from core.srd_content import srd_items
 
 from .models import Armor, Consumable, Item, ItemCategory, ItemProperty, MagicItem, Weapon
 from .serializers import (
@@ -36,6 +37,8 @@ class ItemViewSet(viewsets.ModelViewSet):
     
     def get_queryset(self):
         queryset = Item.objects.all()
+        if self.action == 'list':
+            queryset = srd_items(queryset)
         search = self.request.query_params.get('search', None)
         category = self.request.query_params.get('category', None)
         rarity = self.request.query_params.get('rarity', None)
@@ -62,6 +65,8 @@ class WeaponViewSet(viewsets.ModelViewSet):
     
     def get_queryset(self):
         queryset = Weapon.objects.all()
+        if self.action == 'list':
+            queryset = srd_items(queryset)
         weapon_type = self.request.query_params.get('weapon_type', None)
         category = self.request.query_params.get('category', None)  # 'simple' or 'martial'
         finesse = self.request.query_params.get('finesse', None)
@@ -91,6 +96,8 @@ class ArmorViewSet(viewsets.ModelViewSet):
     
     def get_queryset(self):
         queryset = Armor.objects.all()
+        if self.action == 'list':
+            queryset = srd_items(queryset)
         armor_type = self.request.query_params.get('armor_type', None)
         
         if armor_type:
@@ -123,6 +130,8 @@ class MagicItemViewSet(viewsets.ModelViewSet):
     
     def get_queryset(self):
         queryset = MagicItem.objects.all()
+        if self.action == 'list':
+            queryset = srd_items(queryset)
         rarity = self.request.query_params.get('rarity', None)
         attunement_required = self.request.query_params.get('attunement_required', None)
         
