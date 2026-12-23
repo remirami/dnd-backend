@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from bestiary.serializers import DamageTypeSerializer, LanguageSerializer
+from core.srd_content import srd_backgrounds, srd_feats, srd_species
 
 from .models import (
     Character,
@@ -437,18 +438,29 @@ class CharacterSerializer(serializers.ModelSerializer):
     def validate_race_id(self, value):
         """Validate that the race exists"""
         try:
-            CharacterRace.objects.get(pk=value)
+            race = CharacterRace.objects.get(pk=value)
         except CharacterRace.DoesNotExist:
             raise serializers.ValidationError(f"Character race with id {value} does not exist. Run 'python manage.py populate_character_data' to create base data.")
+        # An existing character can keep a species that isn't offered any more
+        if not (self.instance and self.instance.race_id == value) and not srd_species(CharacterRace.objects.filter(pk=value)).exists():
+            raise serializers.ValidationError(f"{race} isn't an SRD 5.2 species.")
         return value
     
     def validate_background_id(self, value):
         """Validate that the background exists (if provided)"""
         if value is not None:
             try:
-                CharacterBackground.objects.get(pk=value)
+                background = CharacterBackground.objects.get(pk=value)
             except CharacterBackground.DoesNotExist:
                 raise serializers.ValidationError(f"Character background with id {value} does not exist. Run 'python manage.py populate_character_data' to create base data.")
+            if not (self.instance and self.instance.background_id == value) and not srd_backgrounds(CharacterBackground.objects.filter(pk=value)).exists():
+                raise serializers.ValidationError(f"{background} isn't an SRD 5.2 background.")
+        return value
+    
+    def validate_ruleset_version(self, value):
+        """New characters use SRD 5.2; existing ones keep the rules they were made with"""
+        if value != '2024' and not (self.instance and self.instance.ruleset_version == value):
+            raise serializers.ValidationError("New characters use the SRD 5.2 (2024) rules.")
         return value
     
     def create(self, validated_data):
@@ -482,6 +494,7 @@ class CharacterSerializer(serializers.ModelSerializer):
             validated_data['background'] = CharacterBackground.objects.get(pk=background_id)
         
         # Create the character
+        validated_data.setdefault('ruleset_version', '2024')
         character = super().create(validated_data)
         
         # Apply racial bonuses to stats (ONLY for 2014 Rules)
@@ -873,6 +886,9 @@ class CharacterFeatSerializer(serializers.ModelSerializer):
             from campaigns.feat_data import get_feat_config
 
             from .models import CharacterFeat, Feat
+
+            if not self.instance and not srd_feats(Feat.objects.filter(pk=feat_id)).exists():
+                raise serializers.ValidationError("This feat isn't in SRD 5.2.")
 
             duplicate_exists = not self.instance and CharacterFeat.objects.filter(character=character, feat_id=feat_id).exists()
             

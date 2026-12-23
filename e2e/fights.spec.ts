@@ -102,6 +102,19 @@ test('log in and find a monster with its SRD 5.2 hit points', async ({ page }) =
   await expect(page.getByText(/Hit Points:/).locator('..')).toContainText('15');
 });
 
+test('a new character is only offered SRD 5.2 species and backgrounds', async ({ page }) => {
+  await page.addInitScript((value) => localStorage.setItem('token', value), data().token);
+  await page.goto('/characters/create');
+  const choices = async (label: RegExp) => {
+    await page.getByRole('combobox').filter({ hasText: label }).click();
+    const names = await page.getByRole('option').allTextContents();
+    await page.keyboard.press('Escape');
+    return names.map((name) => name.trim());
+  };
+  expect(await choices(/Select a species/i)).toEqual(['Orc (2024)']);
+  expect(await choices(/Select a background/i)).toEqual(['None', 'Sage']);
+});
+
 test("a Brown Bear's claw knocks the hero prone, and the page shows it", async ({ page, startFight }) => {
   const fight = await startFight('Brown Bear');
   await fight.endTurnsUntil(async () => (await fight.heroConditions()).includes('prone'));

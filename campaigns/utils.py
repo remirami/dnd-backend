@@ -5,6 +5,8 @@ import random
 
 from django.db import transaction
 
+from core.srd_content import srd_items
+
 # SRD 5.2 5e Spell Slot Tables
 # Format: {class_name: {level: {slot_level: count}}}
 SPELL_SLOT_TABLES = {
@@ -337,9 +339,9 @@ class TreasureGenerator:
         
         if room_type == 'equipment':
             # Generate equipment items
-            equipment_items = list(Item.objects.filter(
+            equipment_items = list(srd_items(Item.objects.filter(
                 category__name__in=['Weapon', 'Armor', 'Shield']
-            ).order_by('?')[:random.randint(1, 2)])
+            )).order_by('?')[:random.randint(1, 2)])
             
             if equipment_items:
                 rewards['items'] = [
@@ -350,9 +352,9 @@ class TreasureGenerator:
             
         elif room_type == 'consumables':
             # Generate consumable items
-            consumables = list(Item.objects.filter(
+            consumables = list(srd_items(Item.objects.filter(
                 category__name='Consumable'
-            ).order_by('?')[:random.randint(2, 4)])
+            )).order_by('?')[:random.randint(2, 4)])
             
             if consumables:
                 rewards['items'] = [
@@ -368,9 +370,9 @@ class TreasureGenerator:
             
         elif room_type == 'magical':
             # Guaranteed magic item (if available)
-            magic_items = list(Item.objects.filter(
+            magic_items = list(srd_items(Item.objects.filter(
                 category__name='Magic Item'
-            ).order_by('?')[:1])
+            )).order_by('?')[:1])
             
             if magic_items:
                 item = magic_items[0]
@@ -379,9 +381,9 @@ class TreasureGenerator:
                 ]
             else:
                 # Fallback to equipment if no magic items
-                equipment_fallback = list(Item.objects.filter(
+                equipment_fallback = list(srd_items(Item.objects.filter(
                     category__name__in=['Weapon', 'Armor']
-                ).order_by('?')[:1])
+                )).order_by('?')[:1])
                 if equipment_fallback:
                     rewards['items'] = [
                         {'item_id': item.id, 'quantity': 1, 'name': item.name}
@@ -395,7 +397,7 @@ class TreasureGenerator:
             mystery_type = random.choice(['items', 'gold', 'xp'])
             
             if mystery_type == 'items':
-                all_items = list(Item.objects.all().order_by('?')[:random.randint(1, 3)])
+                all_items = list(srd_items(Item.objects.all()).order_by('?')[:random.randint(1, 3)])
                 if all_items:
                     rewards['items'] = [
                         {'item_id': item.id, 'quantity': random.randint(1, 2), 'name': item.name}

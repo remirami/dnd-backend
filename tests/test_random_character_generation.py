@@ -35,14 +35,14 @@ class RandomCharacterGenerationTests(APITestCase):
                 'size': 'M',
                 'speed': 25,
                 'ability_score_increases': 'CON+2',
-                'source_ruleset': '2014'
+                'source_ruleset': '2024'
             }
         )
 
         # Setup background
         self.soldier_bg, _ = CharacterBackground.objects.get_or_create(
             name='soldier',
-            defaults={'skill_proficiencies': 'Athletics,Intimidation', 'source_ruleset': '2014'}
+            defaults={'skill_proficiencies': 'Athletics,Intimidation', 'source_ruleset': '2024'}
         )
 
         # Setup items
@@ -98,7 +98,7 @@ class RandomCharacterGenerationTests(APITestCase):
     def test_generate_random_character_data_preview(self):
         """Preview mode generates complete valid dictionary without touching database"""
         initial_char_count = Character.objects.count()
-        data = generate_random_character_data(ruleset_version='2014')
+        data = generate_random_character_data(ruleset_version='2024')
 
         self.assertEqual(Character.objects.count(), initial_char_count)
         self.assertIn('name', data)
@@ -114,7 +114,7 @@ class RandomCharacterGenerationTests(APITestCase):
 
     def test_create_random_character_service(self):
         """create_random_character creates a fully fleshed out Character instance"""
-        char = create_random_character(self.user, ruleset_version='2014')
+        char = create_random_character(self.user, ruleset_version='2024')
         self.assertIsNotNone(char.id)
         self.assertEqual(char.user, self.user)
         self.assertEqual(char.level, 1)
@@ -187,7 +187,7 @@ class RandomCharacterGenerationTests(APITestCase):
 
     def test_fighter_starting_armor_and_ac(self):
         """Fighters start with Chain Mail or Leather Armor and calculate AC realistically"""
-        char = create_random_character(self.user, ruleset_version='2014', character_class_id=self.fighter_cls.id)
+        char = create_random_character(self.user, ruleset_version='2024', character_class_id=self.fighter_cls.id)
         armor_items = char.character_items.filter(item__category__name='Armor')
         self.assertTrue(armor_items.exists(), "Fighter should receive armor or shield")
         self.assertGreaterEqual(char.stats.armor_class, 11)
@@ -198,7 +198,7 @@ class RandomCharacterGenerationTests(APITestCase):
             name='paladin',
             defaults={'hit_dice': 'd10', 'primary_ability': 'STR', 'source_ruleset': '2014'}
         )
-        char = create_random_character(self.user, ruleset_version='2014', character_class_id=paladin_cls.id)
+        char = create_random_character(self.user, ruleset_version='2024', character_class_id=paladin_cls.id)
         has_chain_mail = char.character_items.filter(item__name='Chain Mail').exists()
         self.assertTrue(has_chain_mail, "Paladin must start with Chain Mail")
         self.assertGreaterEqual(char.stats.armor_class, 16)
@@ -209,7 +209,7 @@ class RandomCharacterGenerationTests(APITestCase):
             name='barbarian',
             defaults={'hit_dice': 'd12', 'primary_ability': 'STR', 'source_ruleset': '2014'}
         )
-        char = create_random_character(self.user, ruleset_version='2014', character_class_id=barb_cls.id)
+        char = create_random_character(self.user, ruleset_version='2024', character_class_id=barb_cls.id)
         dex_mod = (char.stats.dexterity - 10) // 2
         con_mod = (char.stats.constitution - 10) // 2
         unarmored_ac = 10 + dex_mod + con_mod
@@ -223,7 +223,7 @@ class RandomCharacterGenerationTests(APITestCase):
             defaults={'hit_dice': 'd12', 'primary_ability': 'STR', 'source_ruleset': '2014'}
         )
         Item.objects.get_or_create(name='Javelin', defaults={'category_id': self.sword.category_id, 'weight': 2.0, 'value': 1})
-        preview = generate_random_character_data(ruleset_version='2014', character_class_id=barb_cls.id)
+        preview = generate_random_character_data(ruleset_version='2024', character_class_id=barb_cls.id)
         self.assertIn('equipment_list', preview)
         self.assertIn('defense_summary', preview)
         self.assertIn('has_scale_mail', preview)
@@ -231,7 +231,7 @@ class RandomCharacterGenerationTests(APITestCase):
         # Force Choice 4 to Unarmored Warrior (which awards 2 extra Javelins alongside default 4 Javelins)
         preview['equipment_selections']['4'] = '(b) Unarmored Warrior (Two Extra Javelins)'
 
-        char = create_random_character(self.user, ruleset_version='2014', character_data=preview)
+        char = create_random_character(self.user, ruleset_version='2024', character_data=preview)
         self.assertIsNotNone(char)
         javelin_ci = char.character_items.filter(item__name='Javelin')
         self.assertEqual(javelin_ci.count(), 1, "Duplicate Javelins should consolidate into a single CharacterItem row")

@@ -11,6 +11,7 @@ from characters.models import Character
 from combat.access import sessions_for
 from combat.models import CombatSession
 from core.permissions import OwnedParentMixin
+from core.srd_content import srd_feats
 from encounters.access import usable_encounters
 from encounters.models import Encounter
 
@@ -1191,10 +1192,10 @@ class CampaignViewSet(viewsets.ModelViewSet):
                     )
                 
                 try:
-                    feat = Feat.objects.get(pk=feat_id)
+                    feat = srd_feats(Feat.objects.all()).get(pk=feat_id)
                 except Feat.DoesNotExist:
                     return Response(
-                        {"error": f"Feat with id {feat_id} not found"},
+                        {"error": f"Feat with id {feat_id} not found in SRD 5.2"},
                         status=status.HTTP_404_NOT_FOUND
                     )
                 

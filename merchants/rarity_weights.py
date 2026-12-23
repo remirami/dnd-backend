@@ -4,6 +4,7 @@ Rarity chances increase as players progress deeper into the gauntlet.
 """
 import random
 
+from core.srd_content import srd_items
 from items.models import Item
 
 # Rarity progression by encounter depth
@@ -129,7 +130,7 @@ def _get_items_by_rarity() -> dict:
     }
     
     # Collect all Item-based objects (Item, Weapon, Armor, Consumable, MagicItem)
-    all_items = list(Item.objects.filter(rarity__in=items_by_rarity.keys()))
+    all_items = list(srd_items(Item.objects.filter(rarity__in=items_by_rarity.keys())))
     
     # Organize by rarity
     for item in all_items:
