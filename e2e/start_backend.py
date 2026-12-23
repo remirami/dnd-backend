@@ -67,13 +67,13 @@ for name, level in (('Poison Spray', 0), ('Fire Bolt', 0), ('Chromatic Orb', 1),
         character=caster, spell=Spell.objects.get(name=name), name=name, level=level, is_prepared=True)
 
 
-def srd_hero(name, class_name, **stats):
-    """A level 5 hero with every SRD 5.2 feature of their class."""
+def srd_hero(name, class_name, level=5, **stats):
+    """A hero with every SRD 5.2 feature of their class."""
     character_class, _ = CharacterClass.objects.get_or_create(name=class_name, defaults={'hit_dice': 'd8'})
     hero = Character.objects.create(
-        user=user, name=name, level=5, character_class=character_class, race=human, ruleset_version='2024')
+        user=user, name=name, level=level, character_class=character_class, race=human, ruleset_version='2024')
     CharacterStats.objects.create(character=hero, hit_points=5000, max_hit_points=5000, armor_class=10, **stats)
-    for features in get_all_features_up_to_level(class_name, 5, '2024').values():
+    for features in get_all_features_up_to_level(class_name, level, '2024').values():
         for feature in features:
             grant_feature(hero, feature, class_name.title())
     return hero
@@ -81,6 +81,8 @@ def srd_hero(name, class_name, **stats):
 
 druid = srd_hero('Tough Dara', 'druid', wisdom=16)
 rogue = srd_hero('Tough Rowan', 'rogue', dexterity=16)
+monk = srd_hero('Tough Mika', 'monk', level=17, dexterity=20, wisdom=16)
+grant_feature(monk, {'name': 'Quivering Palm', 'description': '-'}, 'Monk')  # from the Open Hand subclass
 shortsword = Weapon.objects.create(
     name='Shortsword', weapon_type='martial_melee', damage_dice='1d6', finesse=True,
     damage_type=DamageType.objects.get_or_create(name='piercing')[0],
@@ -93,6 +95,7 @@ CharacterItem.objects.create(character=rogue, item=shortsword, is_equipped=True,
     'caster': caster.pk,
     'druid': druid.pk,
     'rogue': rogue.pk,
+    'monk': monk.pk,
     'monsters': dict(Enemy.objects.values_list('name', 'pk')),
 }))
 

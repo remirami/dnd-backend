@@ -103,6 +103,8 @@ class CombatSession(models.Model):
             from combat.monster_effects import repeat_saves
             previous_participant.refresh_from_db(fields=['feature_uses'])
             repeat_saves(self, previous_participant)
+            from combat.srd_class_triggers import end_turn
+            end_turn(self, previous_participant)
             if (previous_participant.feature_uses or {}).pop('dazed', None):
                 previous_participant.save(update_fields=['feature_uses'])
 
@@ -152,6 +154,8 @@ class CombatSession(models.Model):
         self.clean_grapple_states()
         
         self.save()
+        if current_participant and current_participant.participant_type == 'enemy' and current_participant.current_hp <= 0:
+            return self.next_turn()  # it died as its turn started (Holy Nimbus)
         return current_participant
     
     def clean_grapple_states(self):
@@ -1393,6 +1397,8 @@ class CombatParticipant(models.Model):
         except (ValueError, TypeError):
             base = 30
 
+        from combat.srd_class_triggers import speed_bonus
+        base += speed_bonus(self)
         if self.has_buff('longstrider'):
             base += 10
 
@@ -2041,6 +2047,9 @@ class CombatParticipant(models.Model):
         if self.has_buff('barkskin'):
             base_ac = max(base_ac, 17)
         
+        if (self.feature_uses or {}).get('smite_of_protection'):  # half cover, and cover doesn't add up
+            cover_bonus = max(cover_bonus, 2)
+
         # Add directional/situational cover bonus if explicitly passed for an attack
         if cover_bonus > 0:
             base_ac += cover_bonus
@@ -3096,8 +3105,12 @@ class CombatParticipant(models.Model):
         if self.is_stable():
             return True, True, False, "Character is already stable", 0, 0
         
+        from combat.srd_class_features import has
+        defies_death = has(self, 'Survivor')
         if roll is None:
-            roll, _ = roll_d20(lucky=self.has_lucky_trait())
+            roll, _ = roll_d20(advantage=defies_death, lucky=self.has_lucky_trait())
+        if defies_death and roll >= 18:
+            roll = 20
         
         aura_bonus = self.get_aura_of_protection_bonus() if hasattr(self, 'get_aura_of_protection_bonus') else 0
         total_roll = roll + aura_bonus
@@ -3177,7 +3190,10 @@ class CombatParticipant(models.Model):
         save_dc = max(10, damage_amount // 2)
         
         # Roll CON saving throw (War Caster grants advantage)
-        has_war_caster_adv = self.has_war_caster()
+        from combat.feats_and_invocations import has_eldritch_invocation
+        from combat.srd_class_triggers import rescue_save
+        has_war_caster_adv = self.has_war_caster() or (
+            self.is_warlock() and self.uses_srd_5_2() and has_eldritch_invocation(self, 'eldritch mind'))
         roll, _ = roll_d20(advantage=has_war_caster_adv, lucky=self.has_lucky_trait())
         con_mod = self.get_ability_modifier('CON')
         proficiency_bonus = self.character.proficiency_bonus if self.character else 2
@@ -3185,6 +3201,7 @@ class CombatParticipant(models.Model):
         
         aura_bonus = self.get_aura_of_protection_bonus()
         save_total, _ = calculate_saving_throw(roll, con_mod, proficiency_bonus, proficiency, other_modifiers=aura_bonus)
+        save_total, _ = rescue_save(self, 'CON', roll, save_total, save_dc)
         concentration_broken = save_total < save_dc
         
         if concentration_broken:
@@ -3275,6 +3292,8 @@ class CombatParticipant(models.Model):
                 except Exception:
                     pass
         self.save()
+        from combat.srd_class_triggers import start_turn
+        start_turn(self)
     
     def _calculate_attacks_per_action(self):
         """
@@ -3314,6 +3333,13 @@ class CombatParticipant(models.Model):
                 elif class_name in ['barbarian', 'paladin', 'ranger', 'monk']:
                     if lvl >= 5:
                         attacks = 2
+
+            if self.is_warlock() and self.uses_srd_5_2():
+                from combat.feats_and_invocations import has_eldritch_invocation
+                if has_eldritch_invocation(self, 'devouring blade'):
+                    attacks = max(attacks, 3)
+                elif has_eldritch_invocation(self, 'thirsting blade'):
+                    attacks = max(attacks, 2)
         
         elif self.participant_type == 'enemy':
             enemy = self.resolve_enemy()

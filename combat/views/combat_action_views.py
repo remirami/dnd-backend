@@ -424,7 +424,7 @@ class CombatActionMixin:
         disadv_reasons = []
         extra_info = []
 
-        from combat import srd_class_features as class_features
+        from combat import srd_class_features as class_features, srd_class_triggers as class_triggers
         feature_notes = []  # for the combat log
         try:
             cunning_strikes = class_features.requested_cunning_strikes(attacker, request.data)
@@ -895,6 +895,13 @@ class CombatActionMixin:
         else:
             hit = roll != 1 and check_hit(attack_total, target_ac)
             critical = False
+            chance = None if hit else class_triggers.second_chance(attacker)
+            if chance:
+                attack_total += chance[0] - roll
+                roll = chance[0]
+                critical = is_natural_crit = roll >= crit_threshold
+                hit = critical or (roll != 1 and check_hit(attack_total, target_ac))
+                feature_notes.append(f'{chance[1]}: a miss becomes a roll of {roll} ({attack_total})')
 
         # Ranger Level 20 Foe Slayer: can turn a miss into a hit against favored enemy
         if not hit and not is_natural_crit and is_favored and hasattr(attacker, 'has_foe_slayer') and attacker.has_foe_slayer():
@@ -1081,6 +1088,11 @@ class CombatActionMixin:
                 except Exception:
                     pass
 
+            if smite_total:
+                protection = class_triggers.smite_of_protection(session, attacker)
+                if protection:
+                    feature_notes.append(protection)
+
             # Rogue: Sneak Attack
             sneak_attacked = False
             wants_sa = request.data.get('use_sneak_attack', True)
@@ -1225,6 +1237,7 @@ class CombatActionMixin:
                 effect_notes += class_features.cunning_strike_effects(session, attacker, target, cunning_strikes)
             elif cunning_strikes:
                 effect_notes.append('No Cunning Strike: this hit had no Sneak Attack')
+            effect_notes += class_triggers.after_hit(session, attacker, target, critical, not equipped_weapon)
             for effect_note in effect_notes:
                 damage_breakdown += f" | {effect_note}"
             feature_notes += effect_notes
@@ -1332,6 +1345,9 @@ class CombatActionMixin:
                 damage_breakdown = graze_res['annotation']
                 concentration_broken = graze_res['concentration_broken']
                 mastery_res = graze_res
+
+        if equipped_weapon:
+            feature_notes += class_triggers.horde_breaker(session, attacker, target, is_melee)
         
         # Resolve DamageType foreign key for combat action
         from items.models import DamageType as DamageTypeModel
@@ -1526,6 +1542,7 @@ class CombatActionMixin:
         }
         clean_spell_name = spell_name.strip().lower()
         from combat import srd_class_features as class_features
+        from combat.srd_class_triggers import rescue_save, save_advantage
         if save_dc:  # the website sends the DC on the character sheet
             save_dc += class_features.spell_dc_bonus(caster)
 
@@ -2559,7 +2576,7 @@ class CombatActionMixin:
                     t_save_total = t_save_roll + save_mod
                     t_save_success = False
                 else:
-                    target_save_adv = False
+                    target_save_adv = save_advantage(t, save_type.upper(), caster)
                     target_save_disadv = class_features.takes_staggered(t) or metamagic == 'heightened'
                     if metamagic == 'heightened':
                         rider_str += " [Heightened Spell: Disadvantage on Save]"
@@ -2596,6 +2613,9 @@ class CombatActionMixin:
                         other_modifiers=save_other_mods,
                         exhaustion_level=t_exhaustion
                     )
+                    t_save_total, rescued = rescue_save(t, save_type.upper(), t_save_roll, t_save_total, save_dc)
+                    if rescued:
+                        rider_str += f" [{rescued}]"
                     t_save_success = (t_save_total >= save_dc)
                     if not t_save_success and hasattr(t, 'check_legendary_resistance'):
                         used_lr, t_save_success, lr_msg = t.check_legendary_resistance(save_type, save_dc, t_save_total)
@@ -3132,7 +3152,8 @@ class CombatActionMixin:
             )
         
         # Gnome Cunning: Advantage on mental saves vs magic
-        save_adv = advantage
+        from combat.srd_class_triggers import rescue_save, save_advantage
+        save_adv = advantage or save_advantage(participant, save_type.upper())
         if save_type.upper() in ['INT', 'WIS', 'CHA'] and getattr(participant, 'has_gnome_cunning', lambda: False)():
             save_adv = True
         
@@ -3176,6 +3197,7 @@ class CombatActionMixin:
             resistance_save_bonus = random.randint(1, 4)
             save_total += resistance_save_bonus
 
+        save_total, rescued = rescue_save(participant, save_type.upper(), roll, save_total, save_dc)
         save_success = save_total >= save_dc
         used_legendary_res = False
         lr_msg = ""
@@ -3187,6 +3209,8 @@ class CombatActionMixin:
         save_desc = f"{participant.get_name()} makes a {save_type} saving throw (rolled {save_total} vs DC {save_dc} - {'SUCCESS' if save_success else 'FAILED'})"
         if lr_msg:
             save_desc += f". {lr_msg}"
+        if rescued:
+            save_desc += f". {rescued}"
         
         # Create combat action
         combat_action = CombatAction.objects.create(
@@ -3472,8 +3496,11 @@ class CombatActionMixin:
         if 'lay on hands' in clean_name:
             if target.participant_type == 'enemy':
                 return Response({"error": "Cannot use beneficial features on a hostile enemy."}, status=status.HTTP_400_BAD_REQUEST)
-            if actor.action_used or actor.attacks_remaining <= 0:
-                return Response({"error": f"{actor.get_name()} has already used their action this turn."}, status=status.HTTP_400_BAD_REQUEST)
+            # A bonus action in SRD 5.2, an action in the 2014 rules
+            try:
+                class_features._spend(actor, 'bonus action' if actor.uses_srd_5_2() else 'action')
+            except class_features.FeatureError as error:
+                return Response({"error": str(error)}, status=status.HTTP_400_BAD_REQUEST)
             
             pool = actor.get_lay_on_hands_pool()
             if pool <= 0:
@@ -3489,9 +3516,7 @@ class CombatActionMixin:
                     target.conditions.remove(poison_cond)
                 
                 actor.feature_uses['lay_on_hands_pool'] = pool - 5
-                actor.action_used = True
-                actor.attacks_remaining = 0
-                actor.save(update_fields=['feature_uses', 'action_used', 'attacks_remaining'])
+                actor.save(update_fields=['feature_uses', 'action_used', 'attacks_remaining', 'bonus_action_used'])
                 
                 desc = f"{actor.get_name()} channels Lay on Hands upon {target.get_name()}, cleansing poisons and toxins. ({actor.feature_uses['lay_on_hands_pool']} HP left in pool)"
                 combat_action = CombatAction.objects.create(
@@ -3524,9 +3549,7 @@ class CombatActionMixin:
                 
                 new_pool = pool - amount
                 actor.feature_uses['lay_on_hands_pool'] = new_pool
-                actor.action_used = True
-                actor.attacks_remaining = 0
-                actor.save(update_fields=['feature_uses', 'action_used', 'attacks_remaining'])
+                actor.save(update_fields=['feature_uses', 'action_used', 'attacks_remaining', 'bonus_action_used'])
                 
                 desc = (
                     f"{actor.get_name()} uses Lay on Hands on themselves, restoring {amount} HP ({new_pool} HP left in pool)."
@@ -3651,6 +3674,11 @@ class CombatActionMixin:
                 ended = class_features.end_conditions_of_rage(actor)
                 if ended:
                     desc += f" Mindless Rage: no longer {' or '.join(ended)}."
+                if class_features.has(actor, 'Instinctive Pounce'):
+                    feet = actor.speed // 2 // 5 * 5
+                    actor.movement_used -= feet
+                    actor.save(update_fields=['movement_used'])
+                    desc += f" Instinctive Pounce: {feet} ft of extra movement."
                 combat_action = CombatAction.objects.create(
                     combat_session=session,
                     actor=actor,
@@ -4932,6 +4960,7 @@ class CombatActionMixin:
 
         # Check Opportunity Attacks along the actual path traveled
         free_movement = (participant.feature_uses or {}).get('free_movement') or 0
+        from combat.srd_class_triggers import evades_opportunity_attacks
         moves_freely = path_cost <= free_movement  # such as after Withdraw: it doesn't provoke
         is_disengaged = moves_freely or bool(participant.feature_uses and participant.feature_uses.get('disengaged'))
         oa_results = []
@@ -4981,7 +5010,7 @@ class CombatActionMixin:
             if provoked:
                 enemy.use_reaction()
                 # Execute Opportunity Attack
-                raw_d20, _ = roll_d20()
+                raw_d20, _ = roll_d20(disadvantage=evades_opportunity_attacks(participant))
                 atk_bonus = 2
                 dmg_str = "1d6+2"
                 dmg_rolls = []

@@ -274,6 +274,8 @@ def resolve_enemy_turn(session, participant):
                 matched_atk = intended_attack
 
             for _ in range(count):
+                if participant.current_hp <= 0:  # killed by a reaction
+                    break
                 # If current target died, pick next living target and move if movement remains
                 if current_target.current_hp <= 0 or not current_target.is_active:
                     targets = [t for t in targets if t.current_hp > 0 and t.is_active]
@@ -326,6 +328,8 @@ def resolve_enemy_turn(session, participant):
                 candidate_pool = candidate_pool[1:] + [candidate_pool[0]]
 
         for attack_idx in range(attack_count):
+            if participant.current_hp <= 0:  # killed by a reaction
+                break
             if current_target.current_hp <= 0 or not current_target.is_active:
                 targets = [t for t in targets if t.current_hp > 0 and t.is_active]
                 if not targets:
@@ -1291,6 +1295,8 @@ def _execute_special_action(session, attacker, targets, action_obj):
 
     affected_summaries = []
     from combat.srd_class_features import damage_share
+    from combat.srd_class_triggers import rescue_save, save_advantage
+    inflicts = _condition_names(action_obj)
 
     for target in targets:
         # Check auto-fail on STR/DEX saves
@@ -1299,8 +1305,10 @@ def _execute_special_action(session, attacker, targets, action_obj):
             saved = False
         else:
             save_mod = target.get_save_modifier(ability) + target.get_aura_of_protection_bonus()
-            roll, _ = roll_d20()
-            save_total = roll + save_mod
+            roll, _ = roll_d20(advantage=save_advantage(target, ability, attacker))
+            save_total, rescued = rescue_save(target, ability, roll, roll + save_mod, dc, inflicts)
+            if rescued:
+                affected_summaries.append(rescued)
             saved = (save_total >= dc)
             if not saved and hasattr(target, 'check_legendary_resistance'):
                 used_lr, saved, lr_msg = target.check_legendary_resistance(ability, dc, save_total)
@@ -1447,7 +1455,8 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
 
     # Condition-based advantage and disadvantage
     cond_adv, cond_disadv, _ = evaluate_attack_roll_conditions(attacker, target, is_melee=is_melee)
-    if is_long_range:
+    from combat.srd_class_triggers import hampers, rescue_save, save_advantage, was_hit
+    if is_long_range or hampers(session, attacker, target):
         cond_disadv = True
 
     from combat.srd_class_features import is_elusive, react_to_hit
@@ -1556,9 +1565,12 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
             if inflicted:
                 result['condition_applied'] = ', '.join(inflicted)
         elif action_obj and action_obj.saving_throw_dc and action_obj.conditions_inflicted.exists():
-            save_mod = target.get_save_modifier(action_obj.saving_throw_ability or 'STR')
-            s_roll, _ = roll_d20()
-            if (s_roll + save_mod) < action_obj.saving_throw_dc:
+            rider_ability = action_obj.saving_throw_ability or 'STR'
+            save_mod = target.get_save_modifier(rider_ability)
+            s_roll, _ = roll_d20(advantage=save_advantage(target, rider_ability, attacker))
+            s_total, _ = rescue_save(
+                target, rider_ability, s_roll, s_roll + save_mod, action_obj.saving_throw_dc, _condition_names(action_obj))
+            if s_total < action_obj.saving_throw_dc:
                 # Check Legendary Resistance on condition rider
                 saved_rider = False
                 if hasattr(target, 'check_legendary_resistance'):
@@ -1577,6 +1589,9 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
         result['damage_type'] = damage_type
         result['target_hp_after'] = target.current_hp
         result['target_killed'] = target_killed
+        answer = was_hit(session, attacker, target, is_melee)
+        if answer:
+            result['reaction'] = ' '.join(filter(None, [result.get('reaction'), answer]))
 
     try:
         CombatAction.objects.create(
@@ -1886,12 +1901,18 @@ def _legendary_targets(boss, targets, action_obj):
     return [t for t in targets if boss.get_distance_to(t) <= max_range]
 
 
+def _condition_names(action_obj):
+    inflicted = getattr(action_obj, 'conditions_inflicted', None)
+    return [c.name for c in inflicted.all()] if inflicted is not None else []
+
+
 def _execute_legendary_save(session, boss, targets, action_obj, cost):
     """Play out a legendary action that makes its targets roll a saving throw."""
     from combat.condition_effects import is_auto_fail_save
     from combat.models import CombatAction
     from combat.monster_effects import inflict_conditions
     from combat.srd_class_features import damage_share
+    from combat.srd_class_triggers import rescue_save, save_advantage
 
     if not action_obj.target_count_or_area:
         targets = targets[:1]
@@ -1901,9 +1922,12 @@ def _execute_legendary_save(session, boss, targets, action_obj, cost):
     damage = sum(amount for amount, _ in parts)
     summaries = []
     for target in targets:
-        roll, _ = roll_d20()
+        roll, _ = roll_d20(advantage=save_advantage(target, ability, boss))
         total = roll + target.get_save_modifier(ability) + target.get_aura_of_protection_bonus()
-        saved = not is_auto_fail_save(target, ability) and total >= dc
+        auto_fail = is_auto_fail_save(target, ability)
+        if not auto_fail:
+            total, _ = rescue_save(target, ability, roll, total, dc, _condition_names(action_obj))
+        saved = not auto_fail and total >= dc
         share = damage_share(target, ability, saved, action_obj.half_damage_on_save)
         taken = int(damage * share)
         if taken:
@@ -2039,12 +2063,13 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
             t for t in targets
             if (boss.position_x == 0 and boss.position_y == 0) or boss.get_distance_to(t) <= 15
         ]
+        from combat.srd_class_triggers import rescue_save, save_advantage
         prone_cond, _ = Condition.objects.get_or_create(name='prone')
         affected_summaries = []
         for t in close_targets:
-            s_roll, _ = roll_d20()
+            s_roll, _ = roll_d20(advantage=save_advantage(t, ability, boss))
             s_mod = t.get_save_modifier(ability)
-            saved = (s_roll + s_mod >= dc)
+            saved = rescue_save(t, ability, s_roll, s_roll + s_mod, dc)[0] >= dc
             dmg = random.randint(10, 18)
             t_dmg = dmg // 2 if saved else dmg
             t.take_damage(t_dmg, damage_type='bludgeoning')
@@ -2117,6 +2142,8 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
         if action_obj and action_obj.conditions_inflicted.exists() and not action_obj.saving_throw_dc:
             from combat.monster_effects import inflict_conditions
             inflict_conditions(session, boss, target, action_obj)
+        from combat.srd_class_triggers import was_hit
+        reaction = ' '.join(filter(None, [reaction, was_hit(session, boss, target, True)]))
 
     desc = (
         f"⚡ [LEGENDARY ACTION] {boss.get_name()} strikes {target.get_name()} with {chosen_name}! "

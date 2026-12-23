@@ -154,6 +154,8 @@ class WaveGenerator:
         """
         enemies = self.pick_enemies_for_wave(run.theme, run.party_level, run.party_size, wave_number)
 
+        from combat.srd_class_triggers import initiative_advantage
+
         # Create CombatSession
         session = CombatSession.objects.create(
             created_by=run.user,
@@ -183,7 +185,7 @@ class WaveGenerator:
             if has_ac_boon:
                 ac_val += 2
 
-            CombatParticipant.objects.create(
+            fighter = CombatParticipant.objects.create(
                 combat_session=session,
                 character=hero.character,
                 participant_type='character',
@@ -193,6 +195,9 @@ class WaveGenerator:
                 initiative=init_roll,
                 is_active=True
             )
+            if initiative_advantage(fighter):
+                fighter.initiative = max(init_roll, random.randint(1, 20) + dex_mod)
+                fighter.save(update_fields=['initiative'])
 
         # 2. Add Enemies
         for idx, enemy in enumerate(enemies):

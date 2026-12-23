@@ -479,10 +479,14 @@ class CombatSessionViewSet(
         # Re-fetch to get updated values
         participants = session.participants.filter(is_active=True)
         
+        from combat.srd_class_triggers import initiative_advantage, on_initiative
+        overridden = {str(pid) for pid in overrides}
         results = []
         for participant in participants:
             if participant.initiative != 0:
                 # Already set manually — keep it
+                if str(participant.pk) in overridden:
+                    on_initiative(participant)
                 results.append({
                     'participant_id': participant.id,
                     'name': participant.get_name(),
@@ -494,7 +498,8 @@ class CombatSessionViewSet(
                 continue
             
             # Auto-roll for this participant
-            roll, _ = roll_d20(lucky=participant.has_lucky_trait())
+            roll, _ = roll_d20(advantage=initiative_advantage(participant), lucky=participant.has_lucky_trait())
+            on_initiative(participant)
             modifier = participant.get_ability_modifier('DEX')
             initiative = roll + modifier
             # Ensure we don't land on exactly 0 (would look unset)

@@ -128,7 +128,9 @@ def apply_mastery_on_hit(
     if not can_use_weapon_mastery(attacker, weapon_name, weapon_obj):
         return None
 
-    mastery = get_weapon_mastery_property(weapon_name, weapon_obj)
+    from combat.srd_class_features import has
+    mastery = has(attacker, 'Tactical Master') and (attacker.feature_uses or {}).get('tactical_master')
+    mastery = mastery or get_weapon_mastery_property(weapon_name, weapon_obj)
     if not mastery:
         return None
 
@@ -282,6 +284,9 @@ def apply_mastery_on_miss(
         return None
 
     mastery = get_weapon_mastery_property(weapon_name, weapon_obj)
+    from combat.srd_class_features import has
+    if has(attacker, 'Tactical Master') and (attacker.feature_uses or {}).get('tactical_master'):
+        return None  # it replaces Graze
     if mastery != 'Graze' or ability_mod <= 0:
         return None
 
@@ -293,7 +298,7 @@ def apply_mastery_on_miss(
     return {
         'mastery': 'Graze',
         'damage_amount': graze_damage,
-        'damage_type': damage_type,
+        'damage_type': getattr(damage_type, 'name', damage_type),  # this goes into the response
         'annotation': annotation,
         'concentration_broken': concentration_broken
     }
