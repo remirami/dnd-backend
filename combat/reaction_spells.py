@@ -152,6 +152,11 @@ def resolve_dispel_magic(
             else:
                 log_messages.append(f"Failed to dispel {buff_name} (check {check_total} vs DC {dc})")
 
+    from combat.lasting_spells import dispel
+    ended, lines = dispel(target, dispel_slot_level, ability_mod)
+    dispelled_spells.extend(name for name in ended if name not in dispelled_spells)
+    log_messages.extend(lines)
+
     # If target was concentrating on an ongoing spell, and it was dispelled or targeted
     if target.is_concentrating and target.concentration_spell:
         conc_name = target.concentration_spell

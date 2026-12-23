@@ -12,6 +12,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from bestiary.models import Condition
+from combat import lasting_spells
 from combat.class_resources import by_level
 from combat.condition_effects import auto_apply_condition_from_spell
 from combat.environmental_effects import (
@@ -1554,6 +1555,10 @@ class CombatActionMixin:
             is_bonus_action = rule_def['is_bonus_action'] or metamagic == 'quickened'
             casting_time = ''
             requires_concentration = rule_def['requires_concentration']
+        repeating = lasting_spells.is_repeat(session, caster, clean_spell_name, spell_level)
+        if repeating:  # such as Call Lightning on later turns: no new slot
+            spell_level = lasting_spells.repeatable_spell(caster)['level']
+            is_bonus_action = clean_spell_name == 'arcane sword'
         if caster.has_buff('Befuddlement'):
             return Response(
                 {"error": f"{caster.get_name()}'s mind is broken by Befuddlement and can't cast spells."},
@@ -1607,7 +1612,7 @@ class CombatActionMixin:
                     )
 
             # Check remaining spell slots (accounting for created slots via Font of Magic)
-            if spell_level and spell_level > 0 and not is_ritual and hasattr(caster.character, 'stats') and caster.character.stats:
+            if spell_level and spell_level > 0 and not is_ritual and not repeating and hasattr(caster.character, 'stats') and caster.character.stats:
                 stats = caster.character.stats
                 level_str = str(spell_level)
                 created_count = int((stats.created_spell_slots or {}).get(level_str, 0))
@@ -1623,7 +1628,7 @@ class CombatActionMixin:
                         )
         
         # Validate spell slots for enemies
-        if caster.participant_type == 'enemy' and not caster.can_cast_enemy_spell(spell_name):
+        if caster.participant_type == 'enemy' and not repeating and not caster.can_cast_enemy_spell(spell_name):
             return Response(
                 {"error": f"{caster.get_name()} has no spell slots remaining for {spell_name}"},
                 status=status.HTTP_400_BAD_REQUEST
@@ -1988,8 +1993,11 @@ class CombatActionMixin:
             }, status=status.HTTP_200_OK)
 
         # Handle concentration
-        if requires_concentration:
-            if caster.is_concentrating and caster.concentration_spell != spell_name:
+        if requires_concentration and not repeating:
+            if caster.is_concentrating and caster.concentration_spell == spell_name:
+                lasting_spells.end_for_caster(caster)
+                caster.refresh_from_db(fields=['feature_uses'])
+            elif caster.is_concentrating:
                 try:
                     from combat.spell_rules import remove_caster_concentration_buffs
                     remove_caster_concentration_buffs(caster)
@@ -1998,6 +2006,10 @@ class CombatActionMixin:
             caster.is_concentrating = True
             caster.concentration_spell = spell_name
             caster.save(update_fields=['is_concentrating', 'concentration_spell'])
+            lasting_spells.remember_cast(session, caster, spell_name, spell_level)
+            for t in targets:  # the end of the earlier spell may have changed them
+                if t is not caster:
+                    t.refresh_from_db()
 
         # Dedicated resolution for Magic Missile (5e: 3+ auto-hitting force darts, Shield spell negation)
         if clean_spell_name == 'magic missile':
@@ -2316,6 +2328,7 @@ class CombatActionMixin:
         base_lvl = get_spell_base_level(clean_spell_name, spell_obj=spell_obj, aoe_template=aoe_template)
 
         damage2 = hit_damage = None
+        waits_in_area = False  # nothing happens to creatures in a Web until their turn
         if is_srd_spell:
             from combat.srd_casting import cast_settings, caught_in_burst
             srd_cast = cast_settings(
@@ -2332,6 +2345,9 @@ class CombatActionMixin:
             damage_string = srd_cast['damage_string']
             spell_damage_type = srd_cast['damage_type']
             damage2, hit_damage = srd_cast['damage2'], srd_cast['hit_damage']
+            waits_in_area = clean_spell_name in lasting_spells.NOTHING_WHEN_CAST
+            if waits_in_area:
+                save_type = ''
             if rule_def.get('burst') and primary_target:
                 targets = targets + caught_in_burst(session, primary_target, rule_def['burst_radius'], targets)
         elif not damage_string:
@@ -2743,7 +2759,8 @@ class CombatActionMixin:
                     pushed_str = f" and was blasted 10 ft away by {blast_source} to ({new_x} ft, {new_y} ft)"
 
             # Apply spell post-effects (e.g. Shocking Grasp reaction prevention, Ray of Frost speed reduction)
-            took_effect = t_save_success is False or (not save_type and attack_hit is not False)
+            took_effect = not waits_in_area and (
+                t_save_success is False or (not save_type and attack_hit is not False))
             from combat.spell_rules import apply_spell_post_effects
             post_effects = apply_spell_post_effects(caster, t, spell_name, hit_or_save_failed=took_effect)
             if post_effects:
@@ -2757,18 +2774,22 @@ class CombatActionMixin:
                     t_cond = put_to_sleep(t, save_dc)
                 else:
                     t_cond = auto_apply_condition_from_spell(t, spell_name)
-                if t_cond and clean_spell_name != 'sleep':
+                if t_cond and clean_spell_name != 'sleep' and not lasting_spells.gives_condition_for_long(spell_name):
                     ConditionApplication.objects.create(
                         participant=t,
                         condition=t_cond,
                         applied_round=session.current_round,
                         applied_turn=session.current_turn_index,
-                        duration_type='spell' if requires_concentration else 'round',
-                        duration_rounds=1 if not requires_concentration else 0,
-                        expires_at_round=session.current_round + 1 if not requires_concentration else None,
+                        duration_type='round',
+                        duration_rounds=1,
+                        expires_at_round=session.current_round + 1,
                         source_type='spell',
                         source_name=spell_name
                     )
+
+            if took_effect and is_srd_spell:
+                lasting_spells.add_effect(
+                    session, caster, t, spell_name, spell_level, save_dc or caster.get_spell_save_dc() or 13, t_cond)
 
             # Auto-apply buffs from buff spells (Protection from Evil and Good, Shield of Faith, Bless, Mage Armor, Haste, etc.)
             from combat.spell_rules import is_buff_spell, apply_buff_to_target
@@ -2877,20 +2898,17 @@ class CombatActionMixin:
             combat_actions.append(act)
 
         # 5E Persistent Ground & Environmental Spell Effects
-        effect_origin_x = primary_target.position_x if (primary_target and primary_target.position_x is not None) else (caster.position_x if caster.position_x is not None else 20)
-        effect_origin_y = primary_target.position_y if (primary_target and primary_target.position_y is not None) else (caster.position_y if caster.position_y is not None else 15)
+        ongoing = {'name': clean_spell_name, 'concentration': True}  # Fog Cloud and Darkness
+        # The website sends the middle of the area that the player aimed at
+        aimed_x, aimed_y = request.data.get('area_x'), request.data.get('area_y')
+        if isinstance(aimed_x, int) and isinstance(aimed_y, int):
+            effect_origin_x, effect_origin_y = aimed_x, aimed_y
+        elif primary_target:
+            effect_origin_x, effect_origin_y = primary_target.position_x, primary_target.position_y
+        else:
+            effect_origin_x, effect_origin_y = caster.position_x, caster.position_y
 
-        if clean_spell_name == 'grease':
-            EnvironmentalEffect.objects.create(
-                combat_session=session,
-                effect_type='terrain',
-                terrain_type='mud',
-                cover_area_x=effect_origin_x,
-                cover_area_y=effect_origin_y,
-                cover_area_radius=5,
-                description=f"Slick Grease covers the ground in a 10-ft square around ({effect_origin_x} ft, {effect_origin_y} ft) (Difficult Terrain)."
-            )
-        elif clean_spell_name == 'fog cloud':
+        if clean_spell_name == 'fog cloud':
             EnvironmentalEffect.objects.create(
                 combat_session=session,
                 effect_type='weather',
@@ -2898,6 +2916,8 @@ class CombatActionMixin:
                 lighting_area_x=effect_origin_x,
                 lighting_area_y=effect_origin_y,
                 lighting_area_radius=20,
+                caster=caster,
+                spell=ongoing,
                 description=f"Fog Cloud creates a 20-ft radius sphere of dense fog centered at ({effect_origin_x} ft, {effect_origin_y} ft) (Heavily Obscured)."
             )
         elif clean_spell_name == 'darkness':
@@ -2908,88 +2928,14 @@ class CombatActionMixin:
                 lighting_area_x=effect_origin_x,
                 lighting_area_y=effect_origin_y,
                 lighting_area_radius=15,
+                caster=caster,
+                spell=ongoing,
                 description=f"Magical Darkness shrouds a 15-ft radius sphere around ({effect_origin_x} ft, {effect_origin_y} ft)."
             )
-        elif clean_spell_name == 'web':
-            EnvironmentalEffect.objects.create(
-                combat_session=session,
-                effect_type='terrain',
-                terrain_type='thick_vegetation',
-                cover_area_x=effect_origin_x,
-                cover_area_y=effect_origin_y,
-                cover_area_radius=10,
-                description=f"Sticky Webbing fills a 20-ft cube centered at ({effect_origin_x} ft, {effect_origin_y} ft) (Difficult Terrain)."
-            )
-        elif clean_spell_name == 'spike growth':
-            EnvironmentalEffect.objects.create(
-                combat_session=session,
-                effect_type='hazard',
-                hazard_type='spike_growth',
-                hazard_area_x=effect_origin_x,
-                hazard_area_y=effect_origin_y,
-                hazard_area_radius=20,
-                description=f"Spike Growth: 20-ft radius spike and thorn field centered at ({effect_origin_x} ft, {effect_origin_y} ft) (Magical Difficult Terrain, 2d4 damage per 5 ft moved)."
-            )
-        elif clean_spell_name == 'wall of fire':
-            EnvironmentalEffect.objects.create(
-                combat_session=session,
-                effect_type='hazard',
-                hazard_type='wall_of_fire',
-                hazard_area_x=effect_origin_x,
-                hazard_area_y=effect_origin_y,
-                hazard_area_radius=15,
-                description=f"Wall of Fire: Blazing wall of fire centered at ({effect_origin_x} ft, {effect_origin_y} ft) (5d8 fire damage on entry/end of turn)."
-            )
-        elif clean_spell_name == 'moonbeam':
-            EnvironmentalEffect.objects.create(
-                combat_session=session,
-                effect_type='hazard',
-                hazard_type='moonbeam',
-                hazard_area_x=effect_origin_x,
-                hazard_area_y=effect_origin_y,
-                hazard_area_radius=5,
-                description=f"Moonbeam: 5-ft radius cylinder of silvery light centered at ({effect_origin_x} ft, {effect_origin_y} ft) (2d10 radiant damage on entry/start of turn)."
-            )
-        elif clean_spell_name == 'cloudkill':
-            EnvironmentalEffect.objects.create(
-                combat_session=session,
-                effect_type='hazard',
-                hazard_type='cloudkill',
-                hazard_area_x=effect_origin_x,
-                hazard_area_y=effect_origin_y,
-                hazard_area_radius=20,
-                description=f"Cloudkill: 20-ft radius sphere of toxic gas centered at ({effect_origin_x} ft, {effect_origin_y} ft) (5d8 poison damage & heavily obscured)."
-            )
-        elif clean_spell_name == 'entangle':
-            EnvironmentalEffect.objects.create(
-                combat_session=session,
-                effect_type='terrain',
-                terrain_type='thick_vegetation',
-                cover_area_x=effect_origin_x,
-                cover_area_y=effect_origin_y,
-                cover_area_radius=10,
-                description=f"Grasping weeds and vines sprout in a 20-ft square around ({effect_origin_x} ft, {effect_origin_y} ft) (Difficult Terrain)."
-            )
-        elif clean_spell_name == 'sleet storm':
-            EnvironmentalEffect.objects.create(
-                combat_session=session,
-                effect_type='terrain',
-                terrain_type='ice',
-                cover_area_x=effect_origin_x,
-                cover_area_y=effect_origin_y,
-                cover_area_radius=20,
-                description=f"Freezing sleet covers a 20-ft radius around ({effect_origin_x} ft, {effect_origin_y} ft) (Difficult Terrain & Heavily Obscured)."
-            )
-        elif clean_spell_name == 'stinking cloud':
-            EnvironmentalEffect.objects.create(
-                combat_session=session,
-                effect_type='hazard',
-                hazard_type='poison_gas',
-                hazard_area_x=effect_origin_x,
-                hazard_area_y=effect_origin_y,
-                hazard_area_radius=20,
-                description=f"A 20-ft radius sphere of noxious toxic gas lingers centered at ({effect_origin_x} ft, {effect_origin_y} ft) (Hazard & Heavily Obscured)."
-            )
+        else:
+            lasting_spells.start_area(
+                session, caster, spell_name, spell_level, save_dc or caster.get_spell_save_dc() or 13,
+                effect_origin_x, effect_origin_y, targets=[] if waits_in_area else targets)
 
         # 5e Summoning & Persistent Minion / Token Spells
         from combat.summoning import is_summoning_spell, spawn_summon
@@ -3058,7 +3004,7 @@ class CombatActionMixin:
 
         # Decrement player character spell slots (prefer consuming created slots from Font of Magic)
         if caster.character and hasattr(caster.character, 'stats') and caster.character.stats:
-            if spell_level and spell_level > 0 and not is_ritual:
+            if spell_level and spell_level > 0 and not is_ritual and not repeating:
                 stats = caster.character.stats
                 level_str = str(spell_level)
                 created = stats.created_spell_slots or {}
@@ -3074,7 +3020,7 @@ class CombatActionMixin:
                     stats.save(update_fields=['expended_spell_slots'])
 
         # Decrement enemy spell slots
-        if caster.participant_type == 'enemy':
+        if caster.participant_type == 'enemy' and not repeating:
             caster.use_enemy_spell(spell_name)
         
         if hasattr(session, '_prefetched_objects_cache'):
@@ -3666,6 +3612,10 @@ class CombatActionMixin:
                     actor.concentration_spell = ""
                     update_fields.extend(['is_concentrating', 'concentration_spell'])
                 actor.save(update_fields=update_fields)
+                if 'is_concentrating' in update_fields:
+                    from combat.spell_rules import remove_caster_concentration_buffs
+                    remove_caster_concentration_buffs(actor)
+                    actor.refresh_from_db(fields=['feature_uses'])
                 
                 rage_bonus = actor.get_rage_damage_bonus()
                 rem = actor.get_rage_uses_remaining()
@@ -5134,6 +5084,9 @@ class CombatActionMixin:
             turn_number=session.current_turn_index,
             description=desc
         )
+        end = (participant.position_x, participant.position_y)
+        lasting_spells.after_move(
+            session, participant, move_path[:move_path.index(end) + 1] if end in move_path else [])
 
         # Refetch fresh session from DB so serialized participants contain updated coordinates
         fresh_session = CombatSession.objects.prefetch_related(

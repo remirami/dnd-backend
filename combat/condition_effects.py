@@ -422,6 +422,14 @@ def evaluate_attack_roll_conditions(attacker, target, is_melee=True):
         reasons.append("Target staggered by Stunning Strike")
         target.save(update_fields=['feature_uses'])
 
+    for spell in ('faerie fire', 'shining smite'):
+        if target.has_buff(spell):
+            advantage = True
+            reasons.append(f"Target glows from {spell.title()}")
+    if attacker.has_buff('phantasmal killer'):
+        disadvantage = True
+        reasons.append("Attacker sees its nightmares (Phantasmal Killer)")
+
     # Target active buff: Blur (attacks against target have disadvantage)
     if hasattr(target, 'has_buff') and target.has_buff('blur'):
         disadvantage = True

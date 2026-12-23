@@ -66,6 +66,14 @@ for name, level in (('Poison Spray', 0), ('Fire Bolt', 0), ('Chromatic Orb', 1),
     CharacterSpell.objects.create(
         character=caster, spell=Spell.objects.get(name=name), name=name, level=level, is_prepared=True)
 
+# With this Constitution, a bear's hits never break their concentration
+moon_caster = Character.objects.create(user=user, name='Tough Selene', level=5, character_class=wizard, race=human)
+CharacterStats.objects.create(
+    character=moon_caster, intelligence=18, constitution=30, hit_points=5000, max_hit_points=5000, armor_class=10,
+    spell_slots={'1': 4, '2': 3, '3': 2})
+CharacterSpell.objects.create(
+    character=moon_caster, spell=Spell.objects.get(name='Moonbeam'), name='Moonbeam', level=2, is_prepared=True)
+
 
 def srd_hero(name, class_name, level=5, **stats):
     """A hero with every SRD 5.2 feature of their class."""
@@ -93,6 +101,7 @@ CharacterItem.objects.create(character=rogue, item=shortsword, is_equipped=True,
     'token': str(RefreshToken.for_user(user).access_token),
     'heroes': heroes,
     'caster': caster.pk,
+    'moonCaster': moon_caster.pk,
     'druid': druid.pk,
     'rogue': rogue.pk,
     'monk': monk.pk,
