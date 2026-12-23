@@ -30,7 +30,8 @@ export default defineConfig({
       command: process.env.CI ? 'npm run start' : 'npm run dev',
       cwd: website,
       url: 'http://localhost:3000/login',
-      env: { NEXT_PUBLIC_API_URL: 'http://localhost:8000/api', NEXT_TELEMETRY_DISABLED: '1' },
+      // 127.0.0.1 and localhost are different sites to a browser, like the live website and backend
+      env: { NEXT_PUBLIC_API_URL: 'http://127.0.0.1:8000/api', NEXT_TELEMETRY_DISABLED: '1' },
       timeout: 90_000,
     },
   ],

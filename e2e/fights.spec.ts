@@ -106,6 +106,27 @@ test('log in and find a monster with its SRD 5.2 hit points', async ({ page }) =
   await expect(page.getByText(/Hit Points:/).locator('..')).toContainText('15');
 });
 
+test('a login lasts longer than its 15-minute token', async ({ page, problems }) => {
+  // Websites from before this fix have no address for renewing logins
+  if ((await page.request.post('/backend-auth/token/refresh')).status() === 404) return;
+  await page.goto('/login');
+  await page.getByPlaceholder('LordNeverember').fill('tester');
+  await page.getByPlaceholder('••••••••••••').fill('browser-fights-only');
+  await page.locator('button[type=submit]').click();
+  await page.waitForFunction(() => !!localStorage.getItem('token'));
+  // Twice, because each renewal also replaces the cookie that the next one needs
+  for (let renewal = 0; renewal < 2; renewal++) {
+    await page.evaluate(() => localStorage.setItem('token', 'expired'));
+    await page.goto('/characters');
+    await page.waitForFunction(() => (localStorage.getItem('token') ?? '').split('.').length === 3);
+    await expect(page.getByText('Tough Tilda 1').first()).toBeVisible();
+    await expect(page).toHaveURL(/characters$/);
+  }
+  // The expired token was refused before each renewal; anything else is a real problem
+  expect(problems.filter((problem) => !problem.startsWith('401'))).toEqual([]);
+  problems.length = 0;
+});
+
 test('a new character is only offered SRD 5.2 species and backgrounds', async ({ page }) => {
   await page.addInitScript((value) => localStorage.setItem('token', value), data().token);
   await page.goto('/characters/create');
