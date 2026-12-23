@@ -247,10 +247,10 @@ class CombatActionMixin:
                 dmg_rolls = list(matched_action.damage_rolls.all())
                 first_dr = dmg_rolls[0] if dmg_rolls else None
                 dmg_type = first_dr.damage_type.name.lower() if (first_dr and first_dr.damage_type) else None
+                from combat.combat_ai import _roll_damage_parts, _split_half
+                damage_parts = _roll_damage_parts(dmg_rolls)
                 if dmg_rolls:
-                    for d in dmg_rolls:
-                        roll_sum = sum(random.randint(1, d.dice_sides) for _ in range(d.dice_count)) + d.damage_bonus
-                        damage_amount += max(0, roll_sum)
+                    damage_amount = sum(amount for amount, _ in damage_parts)
                 else:
                     damage_amount, _ = calculate_damage(damage_string, 0, False)
 
@@ -284,7 +284,9 @@ class CombatActionMixin:
                             lr_note = " 🛡️ [Legendary Resistance Used!]"
 
                     target_damage = (damage_amount // 2) if (saved and matched_action.half_damage_on_save) else (0 if saved else damage_amount)
-                    _new_hp, concentration_broken = cur_target.take_damage(target_damage, damage_type=dmg_type, is_critical=False)
+                    _new_hp, concentration_broken = cur_target.take_damage(
+                        target_damage, damage_type=dmg_type, is_critical=False,
+                        damage_parts=(_split_half(damage_parts) if saved else damage_parts) if target_damage else None)
                     fort_note = ""
                     if getattr(cur_target, 'last_undead_fortitude_triggered', False):
                         f_info = getattr(cur_target, 'undead_fortitude_details', {}) or {}
@@ -938,6 +940,7 @@ class CombatActionMixin:
         damage_breakdown = ""
         concentration_broken = False
         attack_damage_type = None
+        typed_damage = []  # (amount, type) for monster attacks that deal several types
         attack_resistance_info = None
         extra_info = []
         smite_total = 0
@@ -973,6 +976,7 @@ class CombatActionMixin:
                     rolls = [random.randint(1, d.dice_sides) for _ in range(n_dice)]
                     subtotal = sum(rolls) + d.damage_bonus
                     total_dmg += max(0, subtotal)
+                    typed_damage.append((max(0, subtotal), d.damage_type or attack_damage_type))
                     dt_name = f" {d.damage_type.name}" if d.damage_type else ""
                     rolls_str = ', '.join(map(str, rolls))
                     dmg_parts.append(f"{rolls_str} + {d.damage_bonus} = {subtotal}{dt_name}")
@@ -1164,7 +1168,8 @@ class CombatActionMixin:
                     damage_breakdown += f" | 🎯 Favored Enemy ({f_type_str})"
                     extra_info.append(f"Favored Enemy ({f_type_str})")
 
-            _new_hp, concentration_broken = target.take_damage(damage_amount, damage_type=attack_damage_type, is_critical=critical)
+            _new_hp, concentration_broken = target.take_damage(
+                damage_amount, damage_type=attack_damage_type, is_critical=critical, damage_parts=typed_damage)
             attack_resistance_info = getattr(target, 'last_resistance_info', None)
             if getattr(target, 'last_relentless_endurance_triggered', False):
                 damage_breakdown += " | 🛡️ Relentless Endurance: Kept at 1 HP!"
@@ -1532,7 +1537,7 @@ class CombatActionMixin:
                         )
         
         # Validate spell slots for enemies
-        if caster.encounter_enemy and not caster.can_cast_enemy_spell(spell_name):
+        if caster.participant_type == 'enemy' and not caster.can_cast_enemy_spell(spell_name):
             return Response(
                 {"error": f"{caster.get_name()} has no spell slots remaining for {spell_name}"},
                 status=status.HTTP_400_BAD_REQUEST
@@ -1818,7 +1823,7 @@ class CombatActionMixin:
                                 stats.expended_spell_slots = {}
                             stats.expended_spell_slots[level_str] = stats.expended_spell_slots.get(level_str, 0) + 1
                             stats.save(update_fields=['expended_spell_slots'])
-                    elif caster.encounter_enemy:
+                    elif caster.participant_type == 'enemy':
                         caster.use_enemy_spell(spell_name)
                     if is_bonus_action:
                         caster.bonus_action_used = True
@@ -2006,7 +2011,7 @@ class CombatActionMixin:
                         stats.save(update_fields=['expended_spell_slots'])
 
             # Decrement enemy spell slots
-            if caster.encounter_enemy:
+            if caster.participant_type == 'enemy':
                 caster.use_enemy_spell(spell_name)
 
             if hasattr(session, '_prefetched_objects_cache'):
@@ -2065,7 +2070,7 @@ class CombatActionMixin:
                         stats.expended_spell_slots = {}
                     stats.expended_spell_slots[level_str] = stats.expended_spell_slots.get(level_str, 0) + 1
                     stats.save(update_fields=['expended_spell_slots'])
-            elif caster.encounter_enemy:
+            elif caster.participant_type == 'enemy':
                 caster.use_enemy_spell(spell_name)
 
             act = CombatAction.objects.create(
@@ -2140,7 +2145,7 @@ class CombatActionMixin:
                         stats.expended_spell_slots = {}
                     stats.expended_spell_slots[level_str] = stats.expended_spell_slots.get(level_str, 0) + 1
                     stats.save(update_fields=['expended_spell_slots'])
-            elif caster.encounter_enemy:
+            elif caster.participant_type == 'enemy':
                 caster.use_enemy_spell(spell_name)
 
             act = CombatAction.objects.create(
@@ -2802,7 +2807,7 @@ class CombatActionMixin:
                     stats.save(update_fields=['expended_spell_slots'])
 
         # Decrement enemy spell slots
-        if caster.encounter_enemy:
+        if caster.participant_type == 'enemy':
             caster.use_enemy_spell(spell_name)
         
         if hasattr(session, '_prefetched_objects_cache'):

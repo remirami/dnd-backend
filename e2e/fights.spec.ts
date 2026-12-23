@@ -1,0 +1,132 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test as base, expect, type APIRequestContext, type Page } from '@playwright/test';
+
+const SESSIONS = 'http://localhost:8000/api/combat/sessions/';
+
+type Action = { attack_name: string; description: string };
+
+/** One hero against one monster, on the real website and the real backend. */
+class Fight {
+  constructor(private page: Page, private api: APIRequestContext, private id: number, readonly hero: number) {}
+
+  async session() {
+    const response = await this.api.get(`${SESSIONS}${this.id}/`);
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  }
+
+  async heroConditions(): Promise<string[]> {
+    const hero = (await this.session()).participants.find((p: { id: number }) => p.id === this.hero);
+    return hero.conditions.map((c: { name: string } | string) => (typeof c === 'string' ? c : c.name).toLowerCase());
+  }
+
+  /** Everything that happened so far. The hero only ends their turns, so it's all the monster's doing. */
+  async actions(): Promise<Action[]> {
+    return (await this.session()).actions;
+  }
+
+  /** Press End Turn on the page and wait until the monster has moved and it's the hero's turn again. */
+  async endTurn() {
+    const round = (await this.session()).current_round;
+    await this.page.getByRole('button', { name: /End Turn/ }).first().click();
+    await expect.poll(async () => {
+      const session = await this.session();
+      return session.current_round > round && session.current_participant?.id === this.hero;
+    }, { timeout: 20_000 }).toBeTruthy();
+  }
+
+  /** End turns until something has happened. The dice are real, so it may take a few. */
+  async endTurnsUntil(happened: () => Promise<boolean>, turns = 10) {
+    for (let turn = 0; turn < turns; turn++) {
+      await this.endTurn();
+      if (await happened()) return;
+    }
+    const log = (await this.actions()).map((a) => a.description).join('\n');
+    throw new Error(`It didn't happen in ${turns} turns. The monster did:\n${log}`);
+  }
+}
+
+const data = () => JSON.parse(readFileSync(join(__dirname, '.data.json'), 'utf8'));
+let nextHero = 0;
+
+const test = base.extend<{ startFight: (monster: string) => Promise<Fight>; problems: string[] }>({
+  // Fail a test when the page breaks or the backend refuses something
+  problems: [async ({ page }, use) => {
+    const problems: string[] = [];
+    page.on('pageerror', (error) => problems.push(`Page error: ${error.message}`));
+    page.on('response', (response) => {
+      if (response.status() >= 400 && response.url().includes(':8000')) {
+        problems.push(`${response.status()} from ${response.request().method()} ${response.url()}`);
+      }
+    });
+    await use(problems);
+    expect(problems).toEqual([]);
+  }, { auto: true }],
+
+  startFight: async ({ page, playwright }, use, testInfo) => {
+    const { token, heroes, monsters } = data();
+    const api = await playwright.request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
+    await use(async (monster) => {
+      const hero = heroes[(testInfo.parallelIndex * 4 + nextHero++) % heroes.length];
+      const created = await api.post(`${SESSIONS}practice_mode/`, {
+        data: { name: testInfo.title, character_ids: [hero], enemies: [{ enemy_id: monsters[monster], name: monster }] },
+      });
+      expect(created.status()).toBe(201);
+      const { session, characters_added, enemies_added } = await created.json();
+      const heroId = characters_added[0].participant_id;
+      await api.post(`${SESSIONS}${session.id}/roll_initiative/`, {
+        data: { overrides: { [heroId]: 30, [enemies_added[0].participant_id]: 1 } },
+      });
+      expect((await api.post(`${SESSIONS}${session.id}/start/`)).ok()).toBeTruthy();
+
+      await page.addInitScript((value) => localStorage.setItem('token', value), token);
+      await page.goto(`/combat/${session.id}`);
+      await expect(page.getByRole('button', { name: /End Turn/ }).first()).toBeEnabled();
+      return new Fight(page, api, session.id, heroId);
+    });
+    await api.dispose();
+  },
+});
+
+test('log in and find a monster with its SRD 5.2 hit points', async ({ page }) => {
+  await page.goto('/login');
+  await page.getByPlaceholder('LordNeverember').fill('tester');
+  await page.getByPlaceholder('••••••••••••').fill('browser-fights-only');
+  await page.locator('button[type=submit]').click();
+  await page.waitForFunction(() => !!localStorage.getItem('token'));
+  await page.goto('/bestiary');
+  await page.getByPlaceholder(/Search monsters/).fill('Zombie');
+  await page.getByRole('heading', { name: 'Zombie', exact: true })
+    .locator('xpath=following::button[contains(., "Inspect")][1]').click();
+  await expect(page.getByText(/Hit Points:/).locator('..')).toContainText('15');
+});
+
+test("a Brown Bear's claw knocks the hero prone, and the page shows it", async ({ page, startFight }) => {
+  const fight = await startFight('Brown Bear');
+  await fight.endTurnsUntil(async () => (await fight.heroConditions()).includes('prone'));
+  await expect(page.getByText('Prone', { exact: true }).first()).toBeVisible();
+});
+
+test("a Crocodile's bite grapples and restrains", async ({ startFight }) => {
+  const fight = await startFight('Crocodile');
+  await fight.endTurnsUntil(async () => (await fight.heroConditions()).includes('grappled'));
+  expect(await fight.heroConditions()).toEqual(expect.arrayContaining(['grappled', 'restrained']));
+});
+
+test("a Giant Spider's web restrains, and its bite deals two types of damage", async ({ startFight }) => {
+  const fight = await startFight('Giant Spider');
+  let webbed = false;
+  await fight.endTurnsUntil(async () => {
+    webbed ||= (await fight.heroConditions()).includes('restrained');
+    return webbed && (await fight.actions()).some((a) => /piercing and poison damage/.test(a.description));
+  });
+});
+
+test('an Adult Red Dragon breathes fire and casts Fireball only once', async ({ startFight }) => {
+  const fight = await startFight('Adult Red Dragon');
+  for (let turn = 0; turn < 8; turn++) await fight.endTurn();
+  const names = (await fight.actions()).map((a) => a.attack_name);
+  expect(names).toContain('Fire Breath');
+  expect(names.filter((name) => name === 'Fireball')).toHaveLength(1);
+});

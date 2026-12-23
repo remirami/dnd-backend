@@ -1722,17 +1722,17 @@ class CombatParticipant(models.Model):
         Returns:
             bool: True if spell can be cast, False otherwise
         """
-        if not self.encounter_enemy:
+        enemy = self.resolve_enemy()
+        if not enemy:
             # Not an enemy - no restrictions
             return True
         
         # Get enemy's spell from stat block
-        enemy = self.encounter_enemy.enemy
         enemy_spell = enemy.spells.filter(name__iexact=spell_name).first()
         
         if not enemy_spell:
-            # Spell not in enemy's list
-            return False
+            # Spell not in enemy's list (practice fights allow it)
+            return not self.encounter_enemy
         
         # Check if we've tracked uses for this spell yet
         if spell_name not in self.spell_uses_remaining:
@@ -1756,13 +1756,26 @@ class CombatParticipant(models.Model):
         Args:
             spell_name: Name of the spell that was cast
         """
-        if not self.encounter_enemy:
-            return  # Not an enemy
+        if not self.resolve_enemy() or not self.can_cast_enemy_spell(spell_name):
+            return  # Not an enemy, or no uses left
         
         if spell_name in self.spell_uses_remaining and self.spell_uses_remaining[spell_name] > 0:
             self.spell_uses_remaining[spell_name] -= 1
             self.save()
     
+    def spent_enemy_spells(self):
+        """Lowercase names of the enemy's limited spells that have no uses left"""
+        enemy = self.resolve_enemy()
+        if not enemy:
+            return set()
+        left = {name.lower(): uses for name, uses in (self.spell_uses_remaining or {}).items()}
+        spent = set()
+        for spell in enemy.spells.prefetch_related('slots'):
+            slots = list(spell.slots.all())
+            if slots and left.get(spell.name.lower(), slots[0].uses) <= 0:
+                spent.add(spell.name.lower())
+        return spent
+
     def reset_enemy_spell_slots(self):
         """Reset all enemy spell uses (for long rest or new day)"""
         if self.encounter_enemy:
@@ -2018,36 +2031,38 @@ class CombatParticipant(models.Model):
         return base_ac
 
     
-    def take_damage(self, amount, damage_type=None, check_concentration=True, is_critical=False):
-        """
-        Apply damage to this participant, factoring in:
-        1. Barbarian Rage resistance (bludgeoning/piercing/slashing)
-        2. EnemyResistance model (resistance/immunity/vulnerability by damage type)
-        3. CharacterResistance model (racial/class/item resistances)
-        
-        Returns (current_hp, concentration_broken).
-        Sets self.last_resistance_info to a dict with details, or None.
-        """
+    @staticmethod
+    def _damage_type_name(damage_type):
+        return str(getattr(damage_type, 'name', None) or damage_type or '').lower()
+
+    @staticmethod
+    def _combine_resistance_info(infos):
+        """One summary for a hit whose damage types were resisted separately."""
+        if len(infos) < 2:
+            return infos[0] if infos else None
+        return {
+            **infos[0],
+            'source': ', '.join(dict.fromkeys(info['source'] for info in infos)),
+            'damage_type': ' and '.join(info['damage_type'] for info in infos),
+            'original_damage': sum(info['original_damage'] for info in infos),
+            'actual_damage': sum(info['actual_damage'] for info in infos),
+        }
+
+    def _resist_damage(self, amount, dtype_name):
+        """Damage of one type after resistance, immunity or vulnerability, and details of what changed it."""
         from combat.utils import apply_resistance
-        
+
         actual_damage = amount
         was_resisted = False
-        self.last_resistance_info = None
-        
-        # Normalize damage type name for comparisons
-        dtype_name = ''
-        if isinstance(damage_type, str):
-            dtype_name = damage_type.lower()
-        elif damage_type and hasattr(damage_type, 'name'):
-            dtype_name = damage_type.name.lower()
-        
+        info = None
+
         # 1. Barbarian Rage Resistance: resistance to bludgeoning, piercing, slashing damage
         if self.is_raging():
             # Physical damage types or untyped weapon attacks
             if not dtype_name or dtype_name in ['bludgeoning', 'piercing', 'slashing', 'untyped', 'physical']:
                 actual_damage = max(1, amount // 2)
                 was_resisted = True
-                self.last_resistance_info = {
+                info = {
                     'type': 'resistance',
                     'source': 'Barbarian Rage',
                     'damage_type': dtype_name or 'physical',
@@ -2065,7 +2080,7 @@ class CombatParticipant(models.Model):
                 if resistance:
                     actual_damage = apply_resistance(actual_damage, resistance.resistance_type)
                     was_resisted = True
-                    self.last_resistance_info = {
+                    info = {
                         'type': resistance.resistance_type,
                         'source': f'{enemy.name}',
                         'damage_type': dtype_name,
@@ -2084,7 +2099,7 @@ class CombatParticipant(models.Model):
                 if resistance:
                     actual_damage = apply_resistance(actual_damage, resistance.resistance_type)
                     was_resisted = True
-                    self.last_resistance_info = {
+                    info = {
                         'type': resistance.resistance_type,
                         'source': resistance.source or 'Character',
                         'damage_type': dtype_name,
@@ -2099,7 +2114,7 @@ class CombatParticipant(models.Model):
             if dtype_name in ['poison'] and self.has_dwarven_resilience():
                 actual_damage = max(1, amount // 2)
                 was_resisted = True
-                self.last_resistance_info = {
+                info = {
                     'type': 'resistance',
                     'source': 'Dwarven Resilience',
                     'damage_type': dtype_name,
@@ -2109,7 +2124,7 @@ class CombatParticipant(models.Model):
             elif dtype_name in ['fire'] and self.has_hellish_resistance():
                 actual_damage = max(1, amount // 2)
                 was_resisted = True
-                self.last_resistance_info = {
+                info = {
                     'type': 'resistance',
                     'source': 'Hellish Resistance',
                     'damage_type': dtype_name,
@@ -2119,7 +2134,7 @@ class CombatParticipant(models.Model):
             elif self.has_elemental_affinity_resistance(dtype_name):
                 actual_damage = max(1, amount // 2)
                 was_resisted = True
-                self.last_resistance_info = {
+                info = {
                     'type': 'resistance',
                     'source': 'Elemental Affinity',
                     'damage_type': dtype_name,
@@ -2129,7 +2144,7 @@ class CombatParticipant(models.Model):
             elif dtype_name == 'poison' and self.has_natures_ward():
                 actual_damage = max(1, amount // 2)
                 was_resisted = True
-                self.last_resistance_info = {
+                info = {
                     'type': 'resistance',
                     'source': "Nature's Ward",
                     'damage_type': dtype_name,
@@ -2142,7 +2157,7 @@ class CombatParticipant(models.Model):
             if self.has_buff('stoneskin') and (not dtype_name or dtype_name in ['bludgeoning', 'piercing', 'slashing', 'physical', 'untyped']):
                 actual_damage = max(1, amount // 2)
                 was_resisted = True
-                self.last_resistance_info = {
+                info = {
                     'type': 'resistance',
                     'source': 'Stoneskin',
                     'damage_type': dtype_name or 'physical',
@@ -2152,7 +2167,7 @@ class CombatParticipant(models.Model):
             elif self.has_buff('protection from poison') and dtype_name == 'poison':
                 actual_damage = max(1, amount // 2)
                 was_resisted = True
-                self.last_resistance_info = {
+                info = {
                     'type': 'resistance',
                     'source': 'Protection from Poison',
                     'damage_type': 'poison',
@@ -2160,6 +2175,32 @@ class CombatParticipant(models.Model):
                     'actual_damage': actual_damage,
                 }
 
+        return actual_damage, info
+
+    def take_damage(self, amount, damage_type=None, check_concentration=True, is_critical=False, damage_parts=None):
+        """
+        Apply damage to this participant, factoring in:
+        1. Barbarian Rage resistance (bludgeoning/piercing/slashing)
+        2. EnemyResistance model (resistance/immunity/vulnerability by damage type)
+        3. CharacterResistance model (racial/class/item resistances)
+        
+        damage_parts lists (amount, type) for damage of several types, so that each type is
+        resisted on its own.
+
+        Returns (current_hp, concentration_broken).
+        Sets self.last_resistance_info to a dict with details, or None.
+        """
+        dtype_name = self._damage_type_name(damage_type)
+        parts = [[part, self._damage_type_name(name)] for part, name in damage_parts or [] if part > 0]
+        if parts:
+            # Anything added on top of the rolled parts counts as the first part's type
+            parts[0][0] += amount - sum(part for part, _ in parts)
+        else:
+            parts = [[amount, dtype_name]]
+
+        results = [self._resist_damage(part, name) for part, name in parts]
+        actual_damage = sum(actual for actual, _ in results)
+        self.last_resistance_info = self._combine_resistance_info([info for _, info in results if info])
 
         self.last_relentless_endurance_triggered = False
         self.last_relentless_rage_triggered = False
@@ -2268,7 +2309,7 @@ class CombatParticipant(models.Model):
                 self.last_instant_death_triggered = True
         elif potential_hp <= 0 and self.current_hp > 0 and self.participant_type == 'enemy' and self.has_trait('undead_fortitude'):
             # 5e Undead Fortitude: DC 5 + damage taken CON save (unless radiant damage or critical hit)
-            is_radiant = (dtype_name == 'radiant')
+            is_radiant = any(name == 'radiant' for _, name in parts)
             if not is_radiant and not is_critical:
                 from combat.utils import roll_d20
                 dc = 5 + actual_damage

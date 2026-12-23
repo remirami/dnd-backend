@@ -1,0 +1,48 @@
+"""Fill a throwaway database with the monsters and some hard-to-kill heroes, then serve the API on port 8000."""
+import json
+import os
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+os.environ['DJANGO_SETTINGS_MODULE'] = 'e2e.settings'
+for old in HERE.glob('.fights.sqlite3*'):
+    old.unlink()
+
+import django  # noqa: E402
+
+django.setup()
+
+from django.contrib.auth.models import User  # noqa: E402
+from django.core.management import call_command  # noqa: E402
+from rest_framework_simplejwt.tokens import RefreshToken  # noqa: E402
+
+from bestiary.models import Enemy  # noqa: E402
+from characters.models import Character, CharacterClass, CharacterRace, CharacterStats  # noqa: E402
+
+HEROES = 8  # one for each fight, so that the fights can't affect each other
+
+call_command('migrate', verbosity=0)
+call_command('import_srd_monsters')
+
+user = User.objects.create_user('tester', password='browser-fights-only')
+fighter, _ = CharacterClass.objects.get_or_create(name='fighter', defaults={'hit_dice': 'd10'})
+human, _ = CharacterRace.objects.get_or_create(name='human')
+heroes = []
+for number in range(1, HEROES + 1):
+    hero = Character.objects.create(
+        user=user, name=f'Tough Tilda {number}', level=5, character_class=fighter, race=human)
+    # Easy to hit and bad at saving throws, but with too many hit points to die
+    CharacterStats.objects.create(
+        character=hero, strength=20, dexterity=1, constitution=1, wisdom=1,
+        hit_points=5000, max_hit_points=5000, armor_class=1)
+    heroes.append(hero.pk)
+
+(HERE / '.data.json').write_text(json.dumps({
+    'token': str(RefreshToken.for_user(user).access_token),
+    'heroes': heroes,
+    'monsters': dict(Enemy.objects.values_list('name', 'pk')),
+}))
+
+call_command('runserver', '127.0.0.1:8000', '--noreload')

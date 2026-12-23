@@ -58,7 +58,7 @@ class UpdateMonstersTests(SaveAndConditionTestCase):
         self.assertEqual((old.name, new.hp), ('Goblin', 10))
 
 
-class MonsterActionTests(SaveAndConditionTestCase):
+class MonsterFightCase(SaveAndConditionTestCase):
     def monster(self, name, **values):
         update(RENAMED_MONSTERS.get(name, name))
         return CombatParticipant.objects.create(
@@ -76,6 +76,8 @@ class MonsterActionTests(SaveAndConditionTestCase):
         self.session.refresh_from_db()
         self.session.next_turn()
 
+
+class MonsterActionTests(MonsterFightCase):
     def test_older_name_in_a_fight_still_finds_the_monster(self):
         self.assertEqual(self.monster('Goblin').resolve_enemy().name, 'Goblin Warrior')
 

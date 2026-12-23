@@ -274,6 +274,13 @@ def resolve_enemy_turn(session, participant):
                     if follow_move:
                         actions.append(follow_move)
 
+                # A spell cast earlier this turn may have used up its last daily use
+                enemy_attacks = _without_spent_spells(participant, enemy_attacks)
+                if not _without_spent_spells(participant, [matched_atk]):
+                    matched_atk = _select_attack_for_distance(enemy_attacks, participant, current_target, preferred_mode=preferred_mode, default_reach=reach)
+                    if not matched_atk:
+                        break
+
                 in_range, _, _, _ = _check_action_range(participant, current_target, matched_atk.get('action_obj'), default_reach=reach)
                 pack_adv = _check_pack_tactics(session, participant, current_target)
                 if in_range:
@@ -317,6 +324,10 @@ def resolve_enemy_turn(session, participant):
                 follow_move = _execute_ai_movement(session, participant, current_target, attack=intended_attack, preferred_mode=preferred_mode)
                 if follow_move:
                     actions.append(follow_move)
+
+            # A spell cast earlier this turn may have used up its last daily use
+            candidate_pool = _without_spent_spells(participant, candidate_pool)
+            enemy_attacks = _without_spent_spells(participant, enemy_attacks)
 
             # Cycle across distinct available attacks / spells in candidate pool if possible
             if candidate_pool:
@@ -494,10 +505,11 @@ SPELL_DATA = {
 }
 
 
-def _parse_enemy_spells(enemy):
+def _parse_enemy_spells(enemy, participant=None):
     """
     Parse offensive and AoE spells from EnemyAction('Spellcasting') or EnemySpell.
     Returns list of dicts suitable for enemy_attacks or special_actions.
+    Leaves out the spells that the participant has no daily uses left of.
     """
     if not enemy:
         return []
@@ -531,7 +543,10 @@ def _parse_enemy_spells(enemy):
     spell_bonus = int(bonus_match.group(1)) if bonus_match else (stat_mod + prof)
     spell_dc = int(dc_match.group(1)) if dc_match else (8 + stat_mod + prof)
 
+    spent = participant.spent_enemy_spells() if participant else set()
     for spell_name, data in SPELL_DATA.items():
+        if spell_name in spent:
+            continue
         if re.search(rf'\b{re.escape(spell_name)}\b', combined_text):
             title_name = spell_name.title()
             if title_name in seen_names:
@@ -566,11 +581,11 @@ def _parse_enemy_spells(enemy):
     return spells
 
 
-def _get_parsed_spell_special_actions(enemy):
+def _get_parsed_spell_special_actions(enemy, participant=None):
     """Extract ready high-impact AoE / saving throw spells from spellcasting actions."""
     if not enemy:
         return []
-    parsed_spells = _parse_enemy_spells(enemy)
+    parsed_spells = _parse_enemy_spells(enemy, participant)
     return [sp['action_obj'] for sp in parsed_spells if sp.get('is_special') and sp.get('action_obj')]
 
 
@@ -611,7 +626,7 @@ def _get_ready_special_action(participant, enemy, session=None):
                 ready_actions.append(act)
 
     # 3. Check parsed AoE spells from Spellcasting if any
-    spell_aoe_actions = _get_parsed_spell_special_actions(enemy)
+    spell_aoe_actions = _get_parsed_spell_special_actions(enemy, participant)
     for sp_act in spell_aoe_actions:
         ready_round = cooldowns.get(sp_act.name, 0)
         if current_round >= ready_round:
@@ -666,7 +681,7 @@ def _get_enemy_attacks(participant, enemy):
             })
 
         # Parse spells from Spellcasting action(s) or enemy.spells if available
-        parsed_spells = _parse_enemy_spells(enemy)
+        parsed_spells = _parse_enemy_spells(enemy, participant)
         for sp in parsed_spells:
             if sp.get('is_attack'):
                 attacks.append(sp)
@@ -696,6 +711,33 @@ def _get_enemy_attacks(participant, enemy):
         })
     
     return attacks
+
+
+def _without_spent_spells(participant, attacks):
+    if not any(attack.get('is_spell') for attack in attacks):
+        return attacks
+    spent = participant.spent_enemy_spells()
+    return [a for a in attacks if not (a.get('is_spell') and a['name'].lower() in spent)]
+
+
+def _split_half(parts):
+    """Halve damage of several types so that the parts still add up to half of the total, rounded down."""
+    halves, seen = [], 0
+    for amount, damage_type in parts:
+        halves.append(((seen + amount) // 2 - seen // 2, damage_type))
+        seen += amount
+    return halves
+
+
+def _roll_damage_parts(damage_rolls):
+    """Roll an action's damage as a list of (amount, damage type name)."""
+    return [
+        (
+            max(0, sum(random.randint(1, d.dice_sides) for _ in range(d.dice_count)) + d.damage_bonus),
+            d.damage_type.name if d.damage_type else None,
+        )
+        for d in damage_rolls
+    ]
 
 
 def _find_best_matching_attack(attacks, target_name):
@@ -1213,13 +1255,13 @@ def _execute_special_action(session, attacker, targets, action_obj):
 
     # Roll base damage for the ability
     total_damage = 0
+    damage_parts = []
     if hasattr(action_obj, 'damage_rolls') and action_obj.damage_rolls.exists():
-        dmg_rolls = list(action_obj.damage_rolls.all())
-        for d in dmg_rolls:
-            roll_sum = sum(random.randint(1, d.dice_sides) for _ in range(d.dice_count)) + d.damage_bonus
-            total_damage += max(0, roll_sum)
+        damage_parts = _roll_damage_parts(action_obj.damage_rolls.all())
+        total_damage = sum(amount for amount, _ in damage_parts)
     elif getattr(action_obj, 'damage_dice', None):
-        total_damage, _ = _parse_and_roll_damage(action_obj.damage_dice)
+        damage_parts = _parse_damage_parts(action_obj.damage_dice)
+        total_damage = max(1, sum(amount for amount, _ in damage_parts))
     elif hasattr(action_obj, 'conditions_inflicted') and action_obj.conditions_inflicted.exists():
         total_damage = 0  # it only inflicts conditions
     else:
@@ -1261,7 +1303,10 @@ def _execute_special_action(session, attacker, targets, action_obj):
             first_dr = action_obj.damage_rolls.first()
             special_dtype = first_dr.damage_type.name if (first_dr and first_dr.damage_type) else None
         if damage_taken > 0:
-            target.take_damage(damage_taken, damage_type=special_dtype, is_critical=False)
+            target.take_damage(
+                damage_taken, damage_type=special_dtype, is_critical=False,
+                damage_parts=_split_half(damage_parts) if saved else damage_parts,
+            )
             if getattr(target, 'last_undead_fortitude_triggered', False):
                 affected_summaries.append(f"{target.get_name()}: Undead Fortitude kept them at 1 HP!")
 
@@ -1297,6 +1342,8 @@ def _execute_special_action(session, attacker, targets, action_obj):
         attacker.feature_uses['last_special_used'] = action_name
         fields_to_update.append('feature_uses')
     attacker.save(update_fields=fields_to_update)
+    if isinstance(action_obj, ParsedSpellAction):
+        attacker.use_enemy_spell(action_name)
 
     summary_desc = f"{attacker.get_name()} unleashes {action_name}! " + ", ".join(affected_summaries)
 
@@ -1470,8 +1517,11 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
     }
 
     if hit:
-        damage_amount, damage_type = _parse_and_roll_damage(damage_str, is_critical)
-        new_hp, conc_broken = target.take_damage(damage_amount, damage_type=damage_type, is_critical=is_critical)
+        damage_parts = _parse_damage_parts(damage_str, is_critical)
+        damage_amount = max(1, sum(amount for amount, _ in damage_parts))
+        damage_type = ' and '.join(dict.fromkeys(name for _, name in damage_parts))
+        new_hp, conc_broken = target.take_damage(
+            damage_amount, damage_type=damage_parts[0][1], is_critical=is_critical, damage_parts=damage_parts)
         target_killed = (new_hp <= 0)
         if getattr(target, 'last_undead_fortitude_triggered', False):
             result['undead_fortitude_triggered'] = True
@@ -1545,43 +1595,29 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
         attacker.feature_uses['cooldowns'][attack_name] = curr_r + attack['cooldown_rounds']
     fields_to_update.append('feature_uses')
     attacker.save(update_fields=fields_to_update)
+    if isinstance(action_obj, ParsedSpellAction):
+        attacker.use_enemy_spell(attack_name)
 
     return result
 
 
-def _parse_and_roll_damage(damage_str, is_critical=False):
-    """Parse dice formula like '2d10+8 piercing' and roll."""
-    # Split multi-damage expressions like '2d10+8 piercing + 2d6 fire'
-    total = 0
-    primary_dtype = 'slashing'
+def _parse_damage_parts(damage_str, is_critical=False):
+    """Roll a damage formula like '2d10+8 piercing + 2d6 fire' as a list of (amount, damage type name)."""
+    parts = []
+    damage_type = 'slashing'
+    for m in re.finditer(r'(\d+)d(\d+)(?:([+\-])(\d+))?\s*([a-zA-Z]*)', damage_str):
+        num_dice = int(m.group(1)) * (2 if is_critical else 1)
+        bonus = int(m.group(4) or 0) * (-1 if m.group(3) == '-' else 1)
+        damage_type = m.group(5) or damage_type
+        rolled = sum(random.randint(1, int(m.group(2))) for _ in range(num_dice))
+        parts.append((max(0, rolled + bonus), damage_type))
+    if parts:
+        return parts
 
-    # Match each NdM(+B)?
-    dice_matches = re.finditer(r'(\d+)d(\d+)(?:([+\-])(\d+))?\s*([a-zA-Z]*)', damage_str)
-    found_any = False
-    for m in dice_matches:
-        found_any = True
-        num_dice = int(m.group(1))
-        die_size = int(m.group(2))
-        sign = m.group(3)
-        bonus = int(m.group(4)) if m.group(4) else 0
-        if sign == '-':
-            bonus = -bonus
-        dtype = m.group(5).strip() or primary_dtype
-        primary_dtype = dtype
-
-        if is_critical:
-            num_dice *= 2
-
-        subtotal = sum(random.randint(1, die_size) for _ in range(num_dice)) + bonus
-        total += max(0, subtotal)
-
-    if not found_any:
-        try:
-            return int(damage_str.strip()), 'untyped'
-        except ValueError:
-            return random.randint(1, 6), 'untyped'
-
-    return max(1, total), primary_dtype
+    try:
+        return [(int(damage_str.strip()), 'untyped')]
+    except ValueError:
+        return [(random.randint(1, 6), 'untyped')]
 
 
 def _format_attack_description(result):
@@ -1832,15 +1868,15 @@ def _execute_legendary_save(session, boss, targets, action_obj, cost):
         targets = targets[:1]
     dc, ability = action_obj.saving_throw_dc or 15, action_obj.saving_throw_ability or 'DEX'
     rolls = list(action_obj.damage_rolls.all())
-    damage = sum(sum(random.randint(1, d.dice_sides) for _ in range(d.dice_count)) + d.damage_bonus for d in rolls)
-    damage_type = rolls[0].damage_type.name if rolls and rolls[0].damage_type else None
+    parts = _roll_damage_parts(rolls)
+    damage = sum(amount for amount, _ in parts)
     summaries = []
     for target in targets:
         roll, _ = roll_d20()
         saved = not is_auto_fail_save(target, ability) and roll + target.get_save_modifier(ability) >= dc
         taken = (damage // 2 if action_obj.half_damage_on_save else 0) if saved else damage
         if taken:
-            target.take_damage(taken, damage_type=damage_type)
+            target.take_damage(taken, damage_type=parts[0][1], damage_parts=_split_half(parts) if saved else parts)
         inflicted = [] if saved else inflict_conditions(session, boss, target, action_obj)
         summaries.append(
             f"{target.get_name()} {'saved' if saved else 'failed'}"
@@ -2040,13 +2076,9 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
 
     if hit:
         dmg_rolls = list(action_obj.damage_rolls.all()) if action_obj else []
-        if dmg_rolls:
-            for d in dmg_rolls:
-                dmg_dealt += sum(random.randint(1, d.dice_sides) for _ in range(d.dice_count)) + d.damage_bonus
-        else:
-            dmg_dealt = random.randint(12, 22)
-        first_type = dmg_rolls[0].damage_type if dmg_rolls else None
-        target.take_damage(dmg_dealt, damage_type=first_type.name if first_type else 'bludgeoning')
+        damage_parts = _roll_damage_parts(dmg_rolls) or [(random.randint(12, 22), 'bludgeoning')]
+        dmg_dealt = sum(amount for amount, _ in damage_parts)
+        target.take_damage(dmg_dealt, damage_type=damage_parts[0][1], damage_parts=damage_parts)
         if action_obj and action_obj.conditions_inflicted.exists() and not action_obj.saving_throw_dc:
             from combat.monster_effects import inflict_conditions
             inflict_conditions(session, boss, target, action_obj)

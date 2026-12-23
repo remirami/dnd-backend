@@ -1,0 +1,66 @@
+name: Browser Fights
+
+# Plays fights in a real browser, with this backend and the latest website. See e2e/README.md.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  fights:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the website
+        uses: actions/checkout@v4
+        with:
+          repository: remirami/dnd-frontend
+          path: website
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            website/package-lock.json
+            e2e/package-lock.json
+
+      - name: Install the backend
+        run: pip install -r requirements.txt
+
+      - name: Build the website
+        working-directory: website
+        run: npm ci && npm run build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8000/api
+          NEXT_TELEMETRY_DISABLED: "1"
+
+      - name: Install the browser
+        working-directory: e2e
+        run: npm ci && npx playwright install --with-deps chromium
+
+      - name: Play the fights
+        working-directory: e2e
+        run: npx playwright test
+        env:
+          FRONTEND_DIR: ${{ github.workspace }}/website
+
+      - name: Keep the report
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-fights-report
+          path: e2e/playwright-report/
+          retention-days: 14
