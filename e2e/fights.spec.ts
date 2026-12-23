@@ -4,7 +4,7 @@ import { test as base, expect, type APIRequestContext, type Page } from '@playwr
 
 const SESSIONS = 'http://localhost:8000/api/combat/sessions/';
 
-type Action = { attack_name: string; description: string; damage_amount: number };
+type Action = { attack_name: string; description: string; damage_amount: number | null };
 
 /** One hero against one monster, on the real website and the real backend. */
 class Fight {
@@ -160,7 +160,14 @@ test('a spell cast on the page follows SRD 5.2', async ({ page, startFight }) =>
     cast = (await fight.actions()).find((action) => /Chromatic Orb/.test(`${action.attack_name} ${action.description}`));
     return !!cast;
   }).toBeTruthy();
-  expect(cast!.description).toContain(chosen);
-  expect(cast!.damage_amount).toBeGreaterThanOrEqual(3); // 3d8
-  expect(cast!.damage_amount).toBeLessThanOrEqual(24);
+  // The dice are real: +7 against the bear's Armor Class of 11 can miss
+  expect(cast!.description).toMatch(/vs AC 11 - (MISS|HIT|CRITICAL HIT)/);
+  if (/ - MISS/.test(cast!.description)) {
+    expect(cast!.damage_amount).toBeNull();
+    await expect(page.getByText(/miss/i).first()).toBeVisible();
+  } else {
+    expect(cast!.description).toContain(chosen);
+    expect(cast!.damage_amount).toBeGreaterThanOrEqual(3); // 3d8, or twice that with a critical hit
+    expect(cast!.damage_amount).toBeLessThanOrEqual(48);
+  }
 });

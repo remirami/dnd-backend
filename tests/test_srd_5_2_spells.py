@@ -110,8 +110,8 @@ class SpellCombatTests(APITestCase):
         return response
 
     def highest(self, *args, **kwargs):
-        """Cast with every die showing its highest number."""
-        with mock.patch('combat.utils.random.randint', side_effect=lambda low, high: high):
+        """Cast with every die showing its highest number, except that a d20 isn't a critical hit."""
+        with mock.patch('combat.utils.random.randint', side_effect=lambda low, high: 19 if high == 20 else high):
             return self.cast(*args, **kwargs)
 
     def test_srd_numbers_win_over_the_website(self):
@@ -196,6 +196,94 @@ class SpellCombatTests(APITestCase):
         self.assertEqual(self.cast('Chromatic Orb', damage_type_name='cold').data['damage_type'], 'cold')
         self.assertEqual(self.cast('Chromatic Orb', damage_type_name='love').data['damage_type'], 'acid')
 
+    def rolling(self, *d20s):
+        """The d20 rolls of the coming spell attacks. Damage dice show their highest number."""
+        self.d20 = mock.Mock(side_effect=[(roll, '') for roll in d20s])
+        return mock.patch('combat.spell_attacks.roll_d20', self.d20)
+
+    def set_level(self, level):
+        Character.objects.filter(pk=self.hero.pk).update(level=level)
+
+    def test_a_miss_does_nothing(self):
+        CombatParticipant.objects.filter(pk=self.target.pk).update(armor_class=16)
+        with self.rolling(10):  # 10 + 2 proficiency + 3 intelligence
+            data = self.highest('Ray of Sickness').data
+        self.assertEqual((data['hit'], data['damage'], self.target.current_hp), (False, 0, 1000))
+        self.assertEqual(self.names(self.target), set())
+        self.assertIn('misses', data['message'])
+        self.assertIn('15 vs AC 16 - MISS', data['message'])
+        action = CombatAction.objects.get(attack_name='Ray of Sickness')
+        self.assertEqual((action.attack_roll, action.attack_total, action.hit), (10, 15, False))
+        self.hero.stats.refresh_from_db()
+        self.assertEqual(self.hero.stats.expended_spell_slots, {'1': 1})
+
+        with self.rolling(11):
+            data = self.highest('Ray of Sickness').data
+        self.assertEqual((data['hit'], data['critical'], data['damage']), (True, False, 16))
+        self.assertEqual(self.names(self.target), {'poisoned'})
+
+    def test_natural_20_and_1(self):
+        CombatParticipant.objects.filter(pk=self.target.pk).update(armor_class=40)
+        with self.rolling(20):
+            data = self.highest('Fire Bolt').data
+        self.assertEqual((data['hit'], data['critical'], data['damage']), (True, True, 20))
+        CombatParticipant.objects.filter(pk=self.target.pk).update(armor_class=2)
+        with self.rolling(1):
+            self.assertFalse(self.highest('Fire Bolt').data['hit'])
+
+    def test_each_beam_and_ray_rolls(self):
+        self.set_level(11)
+        with self.rolling(15, 1, 20):
+            data = self.highest('Eldritch Blast').data
+        self.assertEqual(data['damage'], 10 + 20)
+        self.assertEqual([a['hit'] for a in data['attack_rolls']], [True, False, True])
+        with self.rolling(15, 15, 1, 15):  # two at the target, then two at the bystander
+            data = self.highest('Scorching Ray', 3, [self.target, self.bystander]).data
+        self.assertEqual([r['damage'] for r in data['target_results']], [24, 12])
+
+    def test_acid_arrow_splashes_on_a_miss(self):
+        with self.rolling(1):
+            data = self.highest('Acid Arrow').data
+        self.assertEqual((data['hit'], data['damage']), (False, 8))
+
+    def test_ice_knife_bursts_even_when_it_misses(self):
+        with self.rolling(1):
+            data = self.highest('Ice Knife').data
+        self.assertEqual({r['damage'] for r in data['target_results']}, {12})
+
+    def test_hex_adds_damage_to_each_beam(self):
+        self.set_level(5)
+        self.cast('Hex')
+        with self.rolling(15, 20), \
+                mock.patch('combat.models.CombatParticipant.take_damage', autospec=True, return_value=(1, False)) as hurt:
+            self.highest('Eldritch Blast')
+        self.assertEqual(hurt.call_args.kwargs['damage_parts'], [(30, 'force'), (6, 'necrotic'), (12, 'necrotic')])
+        with self.rolling(15, 15):
+            self.assertEqual(self.highest('Eldritch Blast', targets=[self.bystander]).data['damage'], 20)
+
+    def test_guiding_bolt_helps_the_next_attack_once(self):
+        CombatParticipant.objects.filter(pk=self.caster.pk).update(position_x=0)
+        with self.rolling(15, 15, 15):
+            self.highest('Guiding Bolt')
+            self.highest('Fire Bolt')
+            self.highest('Fire Bolt')
+        self.assertEqual([c.kwargs['advantage'] for c in self.d20.call_args_list], [False, True, False])
+
+    def test_an_enemy_next_to_you_hinders_ranged_spells_only(self):
+        with self.rolling(15, 15):
+            self.highest('Fire Bolt')
+            self.highest('Shocking Grasp')
+        self.assertEqual([c.kwargs['disadvantage'] for c in self.d20.call_args_list], [True, False])
+
+    def test_shield_and_sanctuary_stop_a_spell_attack(self):
+        CombatParticipant.objects.filter(pk=self.target.pk).update(feature_uses={'can_cast_shield': True}, participant_type='character')
+        with self.rolling(8):  # 13 against 10, and 15 with Shield
+            self.assertFalse(self.highest('Fire Bolt').data['hit'])
+        self.assertTrue(self.target.reaction_used)
+        self.target.add_buff('sanctuary', concentration=False)
+        with self.rolling(19, 2):  # the attack, then the caster's Wisdom save
+            self.assertFalse(self.highest('Fire Bolt').data['hit'])
+
     def test_every_spell_can_be_cast(self):
         CharacterStats.objects.filter(character=self.hero).update(spell_slots={}, expended_spell_slots={})
         hit = CombatAction.objects.create(
@@ -224,7 +312,8 @@ class SpellCombatTests(APITestCase):
                 if spell['name'] == 'Spare the Dying':
                     CombatParticipant.objects.filter(pk=self.target.pk).update(current_hp=0, participant_type='character')
                     on = self.target
-                with mock.patch('combat.views.CombatSessionViewSet.get_serializer', return_value=mock.Mock(data={})):
+                with mock.patch('combat.views.CombatSessionViewSet.get_serializer', return_value=mock.Mock(data={})), \
+                        mock.patch('combat.spell_attacks.roll_d20', return_value=(19, '')):
                     response = self.cast(spell['name'], targets=[on])
                 self.assertEqual(response.status_code, 200, response.data)
                 dice = re.match(r'(\d+)d', mechanics.get('damage', ''))

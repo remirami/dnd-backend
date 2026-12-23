@@ -64,12 +64,14 @@ def _weapon(caster):
     return caster.get_equipped_weapon('main_hand') or caster.get_equipped_weapon('two_handed')
 
 
+def true_strike_is_ranged(caster):
+    return (getattr(_weapon(caster), 'range_normal', None) or 0) > 5
+
+
 def special_range(caster, spell_name):
     """The range of the two cantrips whose range isn't fixed."""
     if spell_name == 'true strike':
-        weapon = _weapon(caster)
-        reach = getattr(weapon, 'range_normal', None) or 0
-        return f'{reach} feet' if reach > 5 else 'Touch'
+        return f'{_weapon(caster).range_normal} feet' if true_strike_is_ranged(caster) else 'Touch'
     # Spare the Dying: 15 feet, doubled with each cantrip upgrade
     from combat.subclasses import _get_subclass_name, _has_feature_named
     distance = 15 * 2 ** (_cantrip_tier(caster) - 1)
@@ -101,9 +103,12 @@ def smite_problem(session, caster, targets, rule, spell_name):
     """Why the caster can't smite now, or None. A smite follows a hit in the same turn."""
     if not targets:
         return f'{spell_name} needs a target that you just hit.'
+    from django.db.models import Q
+
     from combat.models import CombatAction
     hits = CombatAction.objects.filter(
-        combat_session=session, actor=caster, action_type='attack', hit=True,
+        Q(action_type='attack') | Q(attack_name__iexact='True Strike'),
+        combat_session=session, actor=caster, hit=True,
         round_number=session.current_round, turn_number=session.current_turn_index,
     )
     missed = [t for t in targets if not hits.filter(target=t).exists()]

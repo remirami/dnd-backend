@@ -253,8 +253,8 @@ class SorceryAndMetamagicTests(TestCase):
         hp1_before = self.target1.current_hp
         hp2_before = self.target2.current_hp
 
-        # Fail save for both
-        with mock.patch('combat.utils.roll_d20', return_value=(2, "2")):
+        # Hit both
+        with mock.patch('combat.spell_attacks.roll_d20', return_value=(15, '')):
             req = self.factory.post(
                 f'/combat/sessions/{self.session.id}/cast_spell/',
                 {
