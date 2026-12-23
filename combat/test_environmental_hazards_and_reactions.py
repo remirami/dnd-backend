@@ -136,11 +136,12 @@ class EnvironmentalHazardsAndReactionsTests(TestCase):
         pos.x = 50
         pos.save()
 
-        # 2. In range & equal/higher slot level -> auto success
-        success, details = resolve_counterspell(caster, enemy, 'Fireball', target_spell_level=3, counter_slot_level=3)
+        # 2. In range, and the target fails its Constitution save
+        with mock.patch('combat.utils.roll_d20', return_value=(1, "1")):
+            success, details = resolve_counterspell(caster, enemy, 'Fireball', target_spell_level=3, counter_slot_level=3)
         self.assertTrue(success)
         self.assertTrue(details['success'])
-        self.assertIn("automatically negating", details['message'])
+        self.assertIn("negates Fireball", details['message'])
         self.assertTrue(caster.reaction_used)
 
         # 3. Already used reaction -> blocked
@@ -148,29 +149,20 @@ class EnvironmentalHazardsAndReactionsTests(TestCase):
         self.assertFalse(success_second)
         self.assertIn("already used their reaction", details_second.get('error', ''))
 
-    def test_counterspell_ability_check_for_higher_level_spell(self):
-        """Counterspell vs higher level spell requires ability check vs DC 10 + spell level."""
-        caster = self._create_participant('Mage', self.wizard_class, level=5, stats_dict={'intelligence': 18}, x=0, y=0) # INT mod = +4
+    def test_counterspell_is_a_constitution_save(self):
+        """Counterspell: the target saves against the counterspeller's DC, whatever the spell's level."""
+        caster = self._create_participant('Mage', self.wizard_class, level=5, stats_dict={'intelligence': 18}, x=0, y=0)
         enemy = self._create_participant('Lich', self.wizard_class, level=11, x=30, y=0, ptype='enemy')
+        dc = caster.get_spell_save_dc()
+        needed = dc - enemy.get_save_modifier('CON')
 
-        # Target casts 5th level spell, Counterspell cast at 3rd level -> DC = 10 + 5 = 15
-        # Roll 10 + 4 (INT) = 14 < 15 -> Fails
-        with mock.patch('combat.utils.roll_d20', return_value=(10, "10")):
-            success, details = resolve_counterspell(caster, enemy, 'Cone of Cold', target_spell_level=5, counter_slot_level=3)
-            self.assertFalse(success)
-            self.assertEqual(details['dc'], 15)
-            self.assertEqual(details['total'], 14)
-
-        # Reset reaction
-        caster.reaction_used = False
-        caster.save()
-
-        # Roll 11 + 4 = 15 >= 15 -> Succeeds
-        with mock.patch('combat.utils.roll_d20', return_value=(11, "11")):
-            success, details = resolve_counterspell(caster, enemy, 'Cone of Cold', target_spell_level=5, counter_slot_level=3)
-            self.assertTrue(success)
-            self.assertEqual(details['total'], 15)
-            self.assertIn("Counterspell SUCCESS!", details['message'])
+        for roll, countered in ((needed, False), (needed - 1, True)):
+            caster.reaction_used = False
+            caster.save()
+            with mock.patch('combat.utils.roll_d20', return_value=(roll, str(roll))):
+                success, details = resolve_counterspell(caster, enemy, 'Cone of Cold', target_spell_level=5, counter_slot_level=3)
+            self.assertEqual(success, countered)
+            self.assertEqual(details['dc'], dc)
 
     def test_dispel_magic_buffs_concentration_and_conditions(self):
         """Dispel Magic: strips active buffs, breaks concentration, and cleanses associated conditions."""
@@ -223,10 +215,14 @@ class EnvironmentalHazardsAndReactionsTests(TestCase):
             },
             format='json'
         )
-        response = view(request, pk=self.session.id)
+        with mock.patch('combat.utils.roll_d20', return_value=(1, "1")):
+            response = view(request, pk=self.session.id)
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.data.get('countered'))
         self.assertIn('Counterspell', response.data.get('message', ''))
+        # The spell is lost, but not its slot
+        stats.refresh_from_db()
+        self.assertFalse((stats.expended_spell_slots or {}).get('3'))
         # Counterer's reaction is consumed
         counterer.refresh_from_db()
         self.assertTrue(counterer.reaction_used)

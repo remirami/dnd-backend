@@ -25,7 +25,7 @@ SUMMONABLE_SPELLS = {
         'range': 60,
         'speed': 20,
         'duration_rounds': 10,  # 1 minute
-        'requires_concentration': False,
+        'requires_concentration': True,
         'default_hp': 999,
         'default_ac': 999,
         'attack_type': 'melee_spell',
@@ -349,8 +349,8 @@ def spawn_summon(session, caster, spell_name: str, position_x=None, position_y=N
 
     # Upcasting damage calculations
     damage_formula = spell_def.get('damage_formula', '1d8')
-    if clean_name == 'spiritual weapon' and upcast_levels >= 2:
-        extra_dice = upcast_levels // 2
+    if clean_name == 'spiritual weapon' and upcast_levels >= 1:
+        extra_dice = upcast_levels
         damage_formula = f"{1 + extra_dice}d8"
     elif clean_name == 'flaming sphere' and upcast_levels >= 1:
         damage_formula = f"{2 + upcast_levels}d6"

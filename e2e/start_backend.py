@@ -24,13 +24,16 @@ from characters.models import (  # noqa: E402
     CharacterBackground,
     CharacterClass,
     CharacterRace,
+    CharacterSpell,
     CharacterStats,
 )
+from spells.models import Spell  # noqa: E402
 
 HEROES = 8  # one for each fight, so that the fights can't affect each other
 
 call_command('migrate', verbosity=0)
 call_command('import_srd_monsters')
+call_command('import_srd_spells')
 
 user = User.objects.create_user('tester', password='browser-fights-only')
 fighter, _ = CharacterClass.objects.get_or_create(name='fighter', defaults={'hit_dice': 'd10'})
@@ -50,9 +53,19 @@ for number in range(1, HEROES + 1):
         hit_points=5000, max_hit_points=5000, armor_class=1)
     heroes.append(hero.pk)
 
+wizard, _ = CharacterClass.objects.get_or_create(name='wizard', defaults={'hit_dice': 'd6'})
+caster = Character.objects.create(user=user, name='Tough Wanda', level=5, character_class=wizard, race=human)
+CharacterStats.objects.create(
+    character=caster, intelligence=18, hit_points=5000, max_hit_points=5000, armor_class=10,
+    spell_slots={'1': 4, '2': 3, '3': 2})
+for name, level in (('Poison Spray', 0), ('Chromatic Orb', 1), ('Hex', 1)):
+    CharacterSpell.objects.create(
+        character=caster, spell=Spell.objects.get(name=name), name=name, level=level, is_prepared=True)
+
 (HERE / '.data.json').write_text(json.dumps({
     'token': str(RefreshToken.for_user(user).access_token),
     'heroes': heroes,
+    'caster': caster.pk,
     'monsters': dict(Enemy.objects.values_list('name', 'pk')),
 }))
 

@@ -1389,6 +1389,9 @@ class CombatParticipant(models.Model):
         except (ValueError, TypeError):
             base = 30
 
+        if self.has_buff('longstrider'):
+            base += 10
+
         # 5e Moving a Grappled Creature: Speed is halved unless target is 2+ sizes smaller
         if self.is_grappling:
             victim = self.grappling_targets.filter(is_active=True).first()
@@ -1722,6 +1725,8 @@ class CombatParticipant(models.Model):
         Returns:
             bool: True if spell can be cast, False otherwise
         """
+        if self.has_buff('Befuddlement'):
+            return False
         enemy = self.resolve_enemy()
         if not enemy:
             # Not an enemy - no restrictions
@@ -2020,9 +2025,9 @@ class CombatParticipant(models.Model):
             except Exception:
                 pass
             
-        # Barkskin: Target's AC cannot be less than 16
+        # Barkskin: Target's AC cannot be less than 17
         if self.has_buff('barkskin'):
-            base_ac = max(base_ac, 16)
+            base_ac = max(base_ac, 17)
         
         # Add directional/situational cover bonus if explicitly passed for an attack
         if cover_bonus > 0:
@@ -2219,6 +2224,10 @@ class CombatParticipant(models.Model):
             else:
                 actual_damage -= cur_thp
                 self.temporary_hp = 0
+
+        if actual_damage > 0 and self.current_hp > 0:
+            from combat.srd_casting import wake_up
+            wake_up(self)
 
         # 5e Rules: Damage taken while ALREADY at 0 HP
         if self.current_hp <= 0 and actual_damage > 0:

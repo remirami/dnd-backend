@@ -217,8 +217,8 @@ class SpellRulesExpansionTests(TestCase):
         self.assertFalse(self.dragon_p.is_active)
         self.assertIn('dies instantly', resp.data['message'])
 
-    def test_power_word_kill_fails_on_creature_above_100_hp(self):
-        """Power Word Kill has no effect if target has more than 100 HP."""
+    def test_power_word_kill_damages_creature_above_100_hp(self):
+        """Power Word Kill deals 12d12 psychic damage if target has more than 100 HP."""
         self.dragon_p.current_hp = 150
         self.dragon_p.save(update_fields=['current_hp'])
 
@@ -232,8 +232,10 @@ class SpellRulesExpansionTests(TestCase):
         })
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.dragon_p.refresh_from_db()
-        self.assertEqual(self.dragon_p.current_hp, 150)
-        self.assertIn('unaffected', resp.data['message'])
+        damage = resp.data['target_results'][0]['damage']
+        self.assertTrue(12 <= damage <= 144)
+        self.assertEqual(self.dragon_p.current_hp, max(0, 150 - damage))
+        self.assertFalse(resp.data['target_results'][0]['killed'])
 
     def test_power_word_stun_stuns_creature_at_or_below_150_hp(self):
         """Power Word Stun stuns target with <= 150 HP without a save initially."""
@@ -339,6 +341,6 @@ class SpellRulesExpansionTests(TestCase):
             'dm_override': True,
         })
         self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
-        # 1d8 maximized is 8 + WIS mod (4) = 12
-        self.assertEqual(resp.data['target_results'][0]['healing'], 12)
+        # 2d8 maximized is 16 + WIS mod (4) = 20
+        self.assertEqual(resp.data['target_results'][0]['healing'], 20)
         self.assertIn('Beacon of Hope: Max Healing!', resp.data['message'])

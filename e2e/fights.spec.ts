@@ -4,7 +4,7 @@ import { test as base, expect, type APIRequestContext, type Page } from '@playwr
 
 const SESSIONS = 'http://localhost:8000/api/combat/sessions/';
 
-type Action = { attack_name: string; description: string };
+type Action = { attack_name: string; description: string; damage_amount: number };
 
 /** One hero against one monster, on the real website and the real backend. */
 class Fight {
@@ -50,7 +50,7 @@ class Fight {
 const data = () => JSON.parse(readFileSync(join(__dirname, '.data.json'), 'utf8'));
 let nextHero = 0;
 
-const test = base.extend<{ startFight: (monster: string) => Promise<Fight>; problems: string[] }>({
+const test = base.extend<{ startFight: (monster: string, hero?: number) => Promise<Fight>; problems: string[] }>({
   // Fail a test when the page breaks or the backend refuses something
   problems: [async ({ page }, use) => {
     const problems: string[] = [];
@@ -67,8 +67,8 @@ const test = base.extend<{ startFight: (monster: string) => Promise<Fight>; prob
   startFight: async ({ page, playwright }, use, testInfo) => {
     const { token, heroes, monsters } = data();
     const api = await playwright.request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
-    await use(async (monster) => {
-      const hero = heroes[(testInfo.parallelIndex * 4 + nextHero++) % heroes.length];
+    await use(async (monster, chosen) => {
+      const hero = chosen ?? heroes[(testInfo.parallelIndex * 4 + nextHero++) % heroes.length];
       const created = await api.post(`${SESSIONS}practice_mode/`, {
         data: { name: testInfo.title, character_ids: [hero], enemies: [{ enemy_id: monsters[monster], name: monster }] },
       });
@@ -142,4 +142,25 @@ test('an Adult Red Dragon breathes fire and casts Fireball only once', async ({ 
   const names = (await fight.actions()).map((a) => a.attack_name);
   expect(names).toContain('Fire Breath');
   expect(names.filter((name) => name === 'Fireball')).toHaveLength(1);
+});
+
+test('a spell cast on the page follows SRD 5.2', async ({ page, startFight }) => {
+  const fight = await startFight('Brown Bear', data().caster);
+  await page.getByRole('button', { name: /Spellbook/ }).first().click();
+  await page.getByRole('button', { name: /Chromatic Orb/ }).first().click();
+  const castButton = page.getByRole('button', { name: 'Cast Chromatic Orb' });
+  await expect(castButton).toBeEnabled();
+  // Websites from before the SRD 5.2 spells have no choice of damage type, and cast it as acid
+  const damageType = page.getByLabel('Damage type');
+  const chosen = (await damageType.count()) ? 'cold' : 'acid';
+  if (chosen === 'cold') await damageType.selectOption('cold');
+  await castButton.click();
+  let cast: Action | undefined;
+  await expect.poll(async () => {
+    cast = (await fight.actions()).find((action) => /Chromatic Orb/.test(`${action.attack_name} ${action.description}`));
+    return !!cast;
+  }).toBeTruthy();
+  expect(cast!.description).toContain(chosen);
+  expect(cast!.damage_amount).toBeGreaterThanOrEqual(3); // 3d8
+  expect(cast!.damage_amount).toBeLessThanOrEqual(24);
 });

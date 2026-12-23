@@ -38,6 +38,16 @@ from combat.utils import calculate_attack_roll, calculate_damage, calculate_savi
 logger = logging.getLogger('combat')
 
 
+# Where a caster keeps the creature that it marked or cursed
+QUARRY_KEYS = {"hunter's mark": 'hunters_mark_target_id', 'hex': 'hex_target_id'}
+
+
+def _is_quarry(attacker, target, spell):
+    """Whether the attacker's mark or curse is on this target. One without a target counts for all."""
+    marked = (attacker.feature_uses or {}).get(QUARRY_KEYS[spell])
+    return marked is None or marked == target.id
+
+
 class CombatActionMixin:
     """Mixin providing core combat actions: attack, cast_spell, saving_throw."""
 
@@ -1122,13 +1132,13 @@ class CombatActionMixin:
 
             # 5e Spell Damage Riders: Hunter's Mark, Hex, Divine Favor, Crusader's Mantle, Enlarge/Reduce, Magic Weapon
             if hit and hasattr(attacker, 'has_buff'):
-                if attacker.has_buff("hunter's mark"):
+                if attacker.has_buff("hunter's mark") and _is_quarry(attacker, target, "hunter's mark"):
                     hm_dice = 2 if critical else 1
                     hm_rolls = [random.randint(1, 6) for _ in range(hm_dice)]
                     hm_dmg = sum(hm_rolls)
                     damage_amount += hm_dmg
                     damage_breakdown += f" | 🏹 Hunter's Mark (+{hm_dmg})"
-                if attacker.has_buff('hex'):
+                if attacker.has_buff('hex') and _is_quarry(attacker, target, 'hex'):
                     hex_dice = 2 if critical else 1
                     hex_rolls = [random.randint(1, 6) for _ in range(hex_dice)]
                     hex_dmg = sum(hex_rolls)
@@ -1409,7 +1419,6 @@ class CombatActionMixin:
         save_type = data.get('save_type', '')
         save_dc = data.get('save_dc')
         damage_string = data.get('damage_string', '')
-        data.get('damage_type')
         is_healing = data.get('is_healing', False)
         is_ritual = data.get('is_ritual', False) or request.data.get('is_ritual', False)
         requires_concentration = data.get('requires_concentration', False) or request.data.get('requires_concentration', False)
@@ -1475,13 +1484,29 @@ class CombatActionMixin:
             'expeditious retreat', 'magic weapon'
         }
         clean_spell_name = spell_name.strip().lower()
+
+        # The SRD 5.2.1 decides how its spells work, whatever the website sent
+        from combat.spell_rules import SPELL_RULES
+        rule_def = SPELL_RULES.get(clean_spell_name) or {}
+        is_srd_spell = bool(rule_def.get('srd'))
+        if is_srd_spell:
+            is_bonus_action = rule_def['is_bonus_action'] or metamagic == 'quickened'
+            casting_time = ''
+            requires_concentration = rule_def['requires_concentration']
+        if caster.has_buff('Befuddlement'):
+            return Response(
+                {"error": f"{caster.get_name()}'s mind is broken by Befuddlement and can't cast spells."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
         if clean_spell_name == 'spare the dying':
             from combat.subclasses import _get_subclass_name, _has_feature_named
             if 'grave' in _get_subclass_name(caster) or _has_feature_named(caster, 'circle of mortality'):
                 if request.data.get('as_bonus_action') or (caster.action_used and not caster.bonus_action_used):
                     is_bonus_action = True
 
-        if is_bonus_action or 'bonus' in str(casting_time).lower() or clean_spell_name in BONUS_ACTION_SPELLS:
+        if is_bonus_action or 'bonus' in str(casting_time).lower() or (
+            clean_spell_name in BONUS_ACTION_SPELLS and not is_srd_spell
+        ):
             is_bonus_action = True
 
         if is_bonus_action:
@@ -1665,9 +1690,6 @@ class CombatActionMixin:
         }
 
         from combat.aoe_utils import AOE_SPELL_TEMPLATES
-        from combat.spell_rules import SPELL_RULES
-
-        rule_def = SPELL_RULES.get(clean_spell_name) or {}
 
         # Target validation for dead/dying creatures
         is_resurrection = clean_spell_name in {'revivify', 'raise dead', 'resurrection', 'true resurrection'}
@@ -1687,7 +1709,7 @@ class CombatActionMixin:
                         status=status.HTTP_400_BAD_REQUEST
                     )
 
-        if not requires_concentration:
+        if not requires_concentration and not is_srd_spell:
             if rule_def.get('requires_concentration'):
                 requires_concentration = True
             elif spell_obj:
@@ -1702,7 +1724,12 @@ class CombatActionMixin:
             half_on_save = rule_def['half_on_save']
 
         raw_range = None
-        if clean_spell_name in SPELL_RANGE_DEFINITIONS:
+        if is_srd_spell:
+            raw_range = rule_def.get('target_range') or rule_def['range']
+            if clean_spell_name in ('spare the dying', 'true strike'):
+                from combat.srd_casting import special_range
+                raw_range = special_range(caster, clean_spell_name)
+        elif clean_spell_name in SPELL_RANGE_DEFINITIONS:
             raw_range = SPELL_RANGE_DEFINITIONS[clean_spell_name]
         elif clean_spell_name in SPELL_RULES and SPELL_RULES[clean_spell_name].get('range'):
             raw_range = SPELL_RULES[clean_spell_name]['range']
@@ -1715,7 +1742,9 @@ class CombatActionMixin:
             raw_range = f"Self ({aoe_template['size']}-foot {aoe_template['shape']})"
 
         lower_range = raw_range.lower() if raw_range else ''
-        is_aoe_spell = any(s in lower_range for s in ['cone', 'cube', 'sphere', 'cylinder', 'line']) or bool(aoe_template)
+        is_aoe_spell = any(s in lower_range for s in ['cone', 'cube', 'sphere', 'cylinder', 'line', 'emanation']) or bool(aoe_template)
+        srd_area = rule_def.get('area') if is_srd_spell else None
+        is_aoe_spell = is_aoe_spell or bool(srd_area)
         if lower_range:
             if lower_range == 'self' or (lower_range.startswith('self') and not is_aoe_spell):
                 for t in targets:
@@ -1769,8 +1798,9 @@ class CombatActionMixin:
                     else:
                         range_match = re.search(r'(\d+)', lower_range)
                         if range_match:
-                            max_range = int(range_match.group(1))
-                            allowed_dist = (max_range + 20) if is_aoe_spell else max_range
+                            max_range = int(range_match.group(1)) * (5280 if 'mile' in lower_range else 1)
+                            area_size = max(20, srd_area['size']) if srd_area else 20
+                            allowed_dist = (max_range + area_size) if is_aoe_spell else max_range
                             if dist > allowed_dist:
                                 return Response(
                                     {"error": f"{spell_name} has a range of {max_range} ft, but {t.get_name()} is {dist} ft away."},
@@ -1802,6 +1832,12 @@ class CombatActionMixin:
                             status=status.HTTP_400_BAD_REQUEST
                         )
 
+        if rule_def.get('after_hit'):
+            from combat.srd_casting import smite_problem
+            problem = smite_problem(session, caster, targets, rule_def, spell_name)
+            if problem:
+                return Response({"error": problem}, status=status.HTTP_400_BAD_REQUEST)
+
         # 5e Counterspell Reaction Interception
         counter_req = request.data.get('counterspell')
         if counter_req:
@@ -1814,16 +1850,8 @@ class CombatActionMixin:
                     counter_actor, caster, clean_spell_name, spell_level or 1, counter_slot
                 )
                 if is_countered:
-                    # Spell fails: consume caster's slot and action
-                    if caster.character and hasattr(caster.character, 'stats') and caster.character.stats:
-                        if spell_level and spell_level > 0 and not is_ritual:
-                            stats = caster.character.stats
-                            level_str = str(spell_level)
-                            if not stats.expended_spell_slots:
-                                stats.expended_spell_slots = {}
-                            stats.expended_spell_slots[level_str] = stats.expended_spell_slots.get(level_str, 0) + 1
-                            stats.save(update_fields=['expended_spell_slots'])
-                    elif caster.participant_type == 'enemy':
+                    # The spell fails and the action is wasted, but the slot isn't expended
+                    if caster.participant_type == 'enemy':
                         caster.use_enemy_spell(spell_name)
                     if is_bonus_action:
                         caster.bonus_action_used = True
@@ -2048,12 +2076,15 @@ class CombatActionMixin:
             target = targets[0]
             target_hp = target.current_hp or 0
             killed = False
+            pwk_damage = target_hp
             if target_hp <= 100:
                 killed = True
-                _new_hp, conc_broken = target.take_damage(target_hp, damage_type='necrotic', is_critical=False)
+                _new_hp, conc_broken = target.take_damage(target_hp, damage_type='psychic', is_critical=False)
                 pwk_desc = f"💀 {caster.get_name()} utters Power Word Kill! {target.get_name()} ({target_hp} HP ≤ 100) dies instantly!"
             else:
-                pwk_desc = f"{caster.get_name()} utters Power Word Kill on {target.get_name()}, but they have {target_hp} HP (>100 HP) and are unaffected!"
+                pwk_damage, _ = calculate_damage('12d12', 0, False)
+                target.take_damage(pwk_damage, damage_type='psychic', is_critical=False)
+                pwk_desc = f"{caster.get_name()} utters Power Word Kill! {target.get_name()} ({target_hp} HP > 100) takes {pwk_damage} psychic damage."
 
             if is_bonus_action:
                 caster.bonus_action_used = True
@@ -2079,7 +2110,7 @@ class CombatActionMixin:
                 target=target,
                 action_type='spell',
                 attack_name='Power Word Kill',
-                damage_amount=target_hp if killed else 0,
+                damage_amount=pwk_damage,
                 round_number=session.current_round,
                 turn_number=session.current_turn_index,
                 description=pwk_desc
@@ -2102,7 +2133,7 @@ class CombatActionMixin:
                     "target_name": target.get_name(),
                     "target_hp": target.current_hp,
                     "killed": killed,
-                    "damage": target_hp if killed else 0,
+                    "damage": pwk_damage,
                 }],
                 "action": CombatActionSerializer(act).data,
                 "session": session_data
@@ -2188,14 +2219,11 @@ class CombatActionMixin:
 
         # For offensive AoE spells (e.g. Thunderwave, Burning Hands, Cone of Cold),
         # exclude caster from being targeted or damaged by their own blast
-        if is_aoe_spell and not is_healing:
+        helps_caster = is_srd_spell and not (rule_def.get('damage') or rule_def.get('save_type'))
+        if is_aoe_spell and not is_healing and not helps_caster:
             targets = [t for t in targets if t.id != caster.id]
 
         # Resolve fallbacks for save_type, damage_string, and damage_type from spell rules if not provided
-        from combat.spell_rules import get_spell_rule
-        caster_ruleset = getattr(getattr(caster, 'character', None), 'ruleset_version', '2014')
-        rule_def = rule_def or get_spell_rule(clean_spell_name, ruleset=caster_ruleset)
-
         # 5e Cantrip scaling based on character level / CR & Leveled Spell Upcasting
         from combat.spell_rules import is_cantrip, scale_cantrip_damage, scale_upcast_spell_damage, get_spell_base_level
         caster_lvl = 1
@@ -2215,7 +2243,26 @@ class CombatActionMixin:
         is_a_cantrip = (spell_level == 0) or is_cantrip(clean_spell_name) or (spell_obj and spell_obj.level == 0)
         base_lvl = get_spell_base_level(clean_spell_name, spell_obj=spell_obj, aoe_template=aoe_template)
 
-        if not damage_string:
+        damage2 = hit_damage = None
+        if is_srd_spell:
+            from combat.srd_casting import cast_settings, caught_in_burst
+            srd_cast = cast_settings(
+                rule_def, spell_level, caster_lvl, request.data.get('damage_type_name'),
+            )
+            if clean_spell_name == 'true strike':
+                from combat.srd_casting import true_strike_damage
+                srd_cast.update(true_strike_damage(caster, caster_lvl))
+            elif clean_spell_name == 'spiritual weapon':
+                srd_cast['damage_string'] = ''  # the weapon that appears makes the attack
+            save_type = srd_cast['save_type']
+            half_on_save = srd_cast['half_on_save']
+            is_healing = srd_cast['is_healing']
+            damage_string = srd_cast['damage_string']
+            spell_damage_type = srd_cast['damage_type']
+            damage2, hit_damage = srd_cast['damage2'], srd_cast['hit_damage']
+            if rule_def.get('burst') and primary_target:
+                targets = targets + caught_in_burst(session, primary_target, rule_def['burst_radius'], targets)
+        elif not damage_string:
             if aoe_template and aoe_template.get('base_damage'):
                 base_formula = aoe_template['base_damage']
                 if is_a_cantrip:
@@ -2243,12 +2290,12 @@ class CombatActionMixin:
         elif not is_a_cantrip and spell_level:
             if int(spell_level) > base_lvl:
                 damage_string = scale_upcast_spell_damage(clean_spell_name, damage_string, base_lvl, spell_level)
-        if not save_type:
+        if not save_type and not is_srd_spell:
             if aoe_template and aoe_template.get('save_type'):
                 save_type = aoe_template['save_type'].upper()
             elif rule_def.get('save_type'):
                 save_type = rule_def['save_type'].upper()
-        if not spell_damage_type:
+        if not spell_damage_type and not is_srd_spell:
             if aoe_template and aoe_template.get('damage_type'):
                 spell_damage_type = aoe_template['damage_type']
             elif rule_def.get('damage_type'):
@@ -2295,6 +2342,15 @@ class CombatActionMixin:
                 base_damage += ab_bonus
                 caster_rider_str += f" [{ab_annot}]"
 
+        if is_healing and rule_def.get('healing_adds_modifier'):
+            from combat.srd_casting import spellcasting_modifier
+            base_damage += spellcasting_modifier(caster)
+        damage2_roll = calculate_damage(damage2[0], 0, False)[0] if damage2 else 0
+        # Mass Heal has 700 hit points to give, to everyone in turn
+        healing_pool = 700 if clean_spell_name == 'mass heal' else None
+        if healing_pool or clean_spell_name == 'power word heal':
+            is_healing = True
+
         target_results = []
 
         combat_actions = []
@@ -2320,6 +2376,19 @@ class CombatActionMixin:
                 current_base_damage = base_damage
 
             rider_str = caster_rider_str
+            # Each part of the damage is resisted on its own
+            damage_parts = None
+            if damage2:
+                damage_parts = [(current_base_damage, spell_damage_type), (damage2_roll, damage2[1])]
+                current_base_damage += damage2_roll
+            if rule_def.get('after_hit'):
+                from combat.srd_casting import smite_bonus
+                current_base_damage += smite_bonus(t, spell_name)
+            if healing_pool is not None or clean_spell_name == 'power word heal':
+                missing = max(0, (t.max_hp or 0) - (t.current_hp or 0))
+                current_base_damage = missing if healing_pool is None else min(missing, healing_pool)
+                if healing_pool is not None:
+                    healing_pool -= current_base_damage
             if is_healing:
                 from combat.spell_rules import can_heal_target
                 if not can_heal_target(t, spell_name):
@@ -2345,9 +2414,15 @@ class CombatActionMixin:
                                 rider_str += " [Beacon of Hope: Max Healing!]"
                         else:
                             t_healing = max(1, current_base_damage)
+                    elif healing_pool is not None or clean_spell_name == 'power word heal':
+                        t_healing = current_base_damage
                     else:
                         t_healing = max(1, current_base_damage)
                     t.heal(t_healing)
+                    from combat.srd_casting import cure_conditions
+                    cured = cure_conditions(t, spell_name)
+                    if cured:
+                        rider_str += f" [No longer {', '.join(cured)}]"
             elif (rule_def and rule_def.get('stabilizes_dying')) or clean_spell_name == 'spare the dying':
                 if t.current_hp == 0 and not t.is_dead():
                     t.stabilize()
@@ -2415,8 +2490,18 @@ class CombatActionMixin:
                         t_damage = (current_base_damage // 2) if half_on_save else 0
                     else:
                         t_damage = current_base_damage
+                    if damage_parts and t_save_success:
+                        from combat.combat_ai import _split_half
+                        damage_parts = _split_half(damage_parts)
+                    if hit_damage and t == primary_target:  # the shard hits before the burst
+                        shard, _ = calculate_damage(hit_damage[0], 0, False)
+                        damage_parts = [(shard, hit_damage[1]), (t_damage, spell_damage_type)]
+                        t_damage += shard
+                        rider_str += f" [{shard} {hit_damage[1]} from the hit]"
                     if t_damage > 0:
-                        _new_hp, concentration_broken = t.take_damage(t_damage, damage_type=spell_damage_type, is_critical=False)
+                        _new_hp, concentration_broken = t.take_damage(
+                            t_damage, damage_type=spell_damage_type, is_critical=False, damage_parts=damage_parts,
+                        )
                         if getattr(t, 'last_relentless_endurance_triggered', False):
                             rider_str += " [Relentless Endurance: Kept at 1 HP]"
                         if getattr(t, 'last_relentless_rage_triggered', False):
@@ -2446,6 +2531,13 @@ class CombatActionMixin:
                     thp_g = trigger_dark_ones_blessing(caster, t)
                     if thp_g > 0:
                         rider_str += f" [Dark One's Blessing: +{thp_g} Temp HP]"
+
+            if rule_def.get('heals_caster_half') and t_damage > 1:
+                caster.heal(t_damage // 2)
+                rider_str += f" [{caster.get_name()} regains {t_damage // 2} HP]"
+            if clean_spell_name == 'befuddlement' and t_save_success is False:
+                t.add_buff('Befuddlement', caster_id=caster.id, concentration=False,
+                           description="Can't cast spells or take the Magic action.")
 
             # 5E Thunderwave & Repelling Blast Forced Movement: Push 10 feet away from caster
             pushed_str = ""
@@ -2511,8 +2603,12 @@ class CombatActionMixin:
             # Auto-apply conditions from spell (if not healing, and save failed or no save)
             t_cond = None
             if not is_healing and (t_save_success is False or not save_type):
-                t_cond = auto_apply_condition_from_spell(t, spell_name)
-                if t_cond:
+                if clean_spell_name == 'sleep':
+                    from combat.srd_casting import put_to_sleep
+                    t_cond = put_to_sleep(t, save_dc)
+                else:
+                    t_cond = auto_apply_condition_from_spell(t, spell_name)
+                if t_cond and clean_spell_name != 'sleep':
                     ConditionApplication.objects.create(
                         participant=t,
                         condition=t_cond,
@@ -2529,7 +2625,12 @@ class CombatActionMixin:
             from combat.spell_rules import is_buff_spell, apply_buff_to_target
             buff_applied = None
             if is_buff_spell(spell_name):
-                buff_applied = apply_buff_to_target(caster, t, spell_name, spell_level=spell_level)
+                # You mark or curse the target, and it's you who then deals more damage to it
+                buffed = caster if clean_spell_name in ('hex', "hunter's mark") else t
+                buff_applied = apply_buff_to_target(caster, buffed, spell_name, spell_level=spell_level)
+                if buffed is not t:
+                    caster.feature_uses[QUARRY_KEYS[clean_spell_name]] = t.id
+                    caster.save(update_fields=['feature_uses'])
 
             t_resistance_info = getattr(t, 'last_resistance_info', None)
             t_cond_immune = getattr(t, 'last_condition_immune', None)
@@ -2719,8 +2820,8 @@ class CombatActionMixin:
                 terrain_type='ice',
                 cover_area_x=effect_origin_x,
                 cover_area_y=effect_origin_y,
-                cover_area_radius=40,
-                description=f"Freezing sleet covers a 40-ft radius around ({effect_origin_x} ft, {effect_origin_y} ft) (Difficult Terrain & Heavily Obscured)."
+                cover_area_radius=20,
+                description=f"Freezing sleet covers a 20-ft radius around ({effect_origin_x} ft, {effect_origin_y} ft) (Difficult Terrain & Heavily Obscured)."
             )
         elif clean_spell_name == 'stinking cloud':
             EnvironmentalEffect.objects.create(

@@ -14,7 +14,7 @@ WARLOCK_MYSTIC_ARCANUM_7 = [
     'Etherealness', 'Finger of Death', 'Forcecage', 'Plane Shift'
 ]
 WARLOCK_MYSTIC_ARCANUM_8 = [
-    'Demiplane', 'Dominate Monster', 'Feeblemind', 'Glibness', 'Power Word Stun'
+    'Demiplane', 'Dominate Monster', 'Befuddlement', 'Glibness', 'Power Word Stun'
 ]
 WARLOCK_MYSTIC_ARCANUM_9 = [
     'Astral Projection', 'Foresight', 'Imprisonment', 'Power Word Kill', 'True Polymorph'
