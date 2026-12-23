@@ -594,13 +594,16 @@ def _get_ready_special_action(participant, enemy, session=None):
 
     # 1. Check EnemyAction records with explicit recharge (e.g. Breath Weapon Recharge 5-6)
     recharge_state = getattr(participant, 'recharge_state', {}) or {}
-    for act in enemy.actions.filter(has_recharge=True):
+    own_turn = enemy.actions.filter(attack_type='saving_throw').exclude(
+        action_type__in=['reaction', 'legendary_action']
+    )
+    for act in own_turn.filter(has_recharge=True):
         is_ready = recharge_state.get(act.name, True)
         if is_ready:
             ready_actions.append(act)
 
     # 2. Check saving_throw actions without recharge that deal heavy damage or conditions (with simulated cooldown)
-    st_actions = enemy.actions.filter(attack_type='saving_throw', has_recharge=False)
+    st_actions = own_turn.filter(has_recharge=False)
     for act in st_actions:
         if act.damage_rolls.exists() or act.conditions_inflicted.exists():
             ready_round = cooldowns.get(act.name, 0)
@@ -632,7 +635,11 @@ def _get_enemy_attacks(participant, enemy):
     
     if enemy:
         # Prefer structured EnemyAction records (excluding Multiattack utility and Spellcasting container entries)
-        actions_qs = enemy.actions.exclude(name__icontains='multiattack')
+        # Reactions, bonus actions and legendary actions aren't part of the Attack action
+        actions_qs = enemy.actions.exclude(name__icontains='multiattack').exclude(
+            action_type__in=['reaction', 'bonus_action', 'legendary_action']
+        )
+        recharge_state = participant.recharge_state or {}
 
         weapon_or_spell_actions = actions_qs.filter(
             attack_type__in=['melee_weapon', 'ranged_weapon', 'melee_spell', 'ranged_spell']
@@ -643,6 +650,8 @@ def _get_enemy_attacks(participant, enemy):
         )
 
         for act in weapon_or_spell_actions:
+            if act.has_recharge and not recharge_state.get(act.name, True):
+                continue
             dmg_rolls = list(act.damage_rolls.all())
             dmg_str = " + ".join([d.formula for d in dmg_rolls]) if dmg_rolls else "1d6 bludgeoning"
             is_spell = 'spell' in getattr(act, 'attack_type', '')
@@ -807,6 +816,7 @@ def _check_multiattack(participant, enemy, enemy_attacks=None):
         return 1, []
 
     if hasattr(enemy, 'multiattack') and enemy.multiattack:
+        free_choice = ' or ' in enemy.multiattack.description
         seq = [
             item for item in (enemy.multiattack.sequence or [])
             if 'multiattack' not in item.get('action_name', '').lower()
@@ -814,7 +824,7 @@ def _check_multiattack(participant, enemy, enemy_attacks=None):
         if seq:
             return max(1, enemy.multiattack.action_count), seq
 
-        if enemy_attacks and enemy.multiattack.description:
+        if enemy_attacks and enemy.multiattack.description and not free_choice:
             derived = _derive_sequence_from_desc(enemy.multiattack.description, enemy, enemy_attacks)
             if derived:
                 return max(1, enemy.multiattack.action_count), derived
@@ -1023,6 +1033,9 @@ def _parse_action_range(action_obj, default_reach=5):
     attack_type = getattr(action_obj, 'attack_type', '') or ''
     is_melee = 'melee' in attack_type or ('ranged' not in attack_type and 'spell' not in attack_type)
     
+    # A weapon to strike with or throw ('reach 5 ft., range 30/120 ft.') is a melee weapon first
+    if 'reach' in reach_str and 'range' in reach_str:
+        reach_str = reach_str.split('range')[0]
     numbers = [int(n) for n in re.findall(r'\d+', reach_str)]
     if len(numbers) >= 2:
         return numbers[0], numbers[1], False
@@ -1046,7 +1059,12 @@ def _check_action_range(attacker, target, action_obj, default_reach=5):
     
     dist = attacker.get_distance_to(target)
     normal_r, max_r, is_melee = _parse_action_range(action_obj, default_reach=default_reach)
-    
+    thrown = re.search(r'reach.*range (\d+)(?:/(\d+))?', getattr(action_obj, 'reach_or_range', '') or '')
+    if thrown and dist > max_r:
+        normal_r = int(thrown.group(1))
+        max_r = int(thrown.group(2) or normal_r)
+        is_melee = False
+
     if dist > max_r:
         return False, False, dist, max_r
     if not is_melee and dist > normal_r:
@@ -1202,6 +1220,8 @@ def _execute_special_action(session, attacker, targets, action_obj):
             total_damage += max(0, roll_sum)
     elif getattr(action_obj, 'damage_dice', None):
         total_damage, _ = _parse_and_roll_damage(action_obj.damage_dice)
+    elif hasattr(action_obj, 'conditions_inflicted') and action_obj.conditions_inflicted.exists():
+        total_damage = 0  # it only inflicts conditions
     else:
         total_damage = random.randint(10, 25)
 
@@ -1247,14 +1267,12 @@ def _execute_special_action(session, attacker, targets, action_obj):
 
         # Apply conditions on failed save
         if not saved and hasattr(action_obj, 'conditions_inflicted') and action_obj.conditions_inflicted.exists():
-            from combat.condition_effects import is_condition_immune
-            for c in action_obj.conditions_inflicted.all():
-                if not is_condition_immune(target, c.name):
-                    target.conditions.add(c)
-                    if c.name.lower() == 'prone' and getattr(target, 'is_flying', False):
-                        fall_dmg, fall_msg = target.handle_flying_fall(session)
-                        if fall_msg:
-                            affected_summaries.append(fall_msg)
+            from combat.monster_effects import inflict_conditions
+            if 'prone' in [name.lower() for name in inflict_conditions(session, attacker, target, action_obj)]:
+                if getattr(target, 'is_flying', False):
+                    fall_dmg, fall_msg = target.handle_flying_fall(session)
+                    if fall_msg:
+                        affected_summaries.append(fall_msg)
         status_txt = f"{target.get_name()}: {'Saved' if saved else 'Failed'} (took {damage_taken} dmg)"
         affected_summaries.append(status_txt)
 
@@ -1460,7 +1478,12 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
             target_killed = False
 
         # Condition rider (e.g. Wolf bite knock prone)
-        if action_obj and action_obj.saving_throw_dc and action_obj.conditions_inflicted.exists():
+        if action_obj and action_obj.conditions_inflicted.exists() and not action_obj.saving_throw_dc:
+            from combat.monster_effects import inflict_conditions
+            inflicted = inflict_conditions(session, attacker, target, action_obj)
+            if inflicted:
+                result['condition_applied'] = ', '.join(inflicted)
+        elif action_obj and action_obj.saving_throw_dc and action_obj.conditions_inflicted.exists():
             save_mod = target.get_save_modifier(action_obj.saving_throw_ability or 'STR')
             s_roll, _ = roll_d20()
             if (s_roll + save_mod) < action_obj.saving_throw_dc:
@@ -1473,11 +1496,10 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
                         s_roll + save_mod
                     )
                 if not saved_rider:
-                    from combat.condition_effects import is_condition_immune
-                    for c in action_obj.conditions_inflicted.all():
-                        if not is_condition_immune(target, c.name):
-                            target.conditions.add(c)
-                            result['condition_applied'] = c.name
+                    from combat.monster_effects import inflict_conditions
+                    inflicted = inflict_conditions(session, attacker, target, action_obj)
+                    if inflicted:
+                        result['condition_applied'] = ', '.join(inflicted)
 
         result['damage'] = damage_amount
         result['damage_type'] = damage_type
@@ -1505,6 +1527,10 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
         )
     except Exception:
         pass
+
+    if action_obj and getattr(action_obj, 'has_recharge', False):
+        attacker.recharge_state = {**(attacker.recharge_state or {}), action_obj.name: False}
+        attacker.save(update_fields=['recharge_state'])
 
     attacker.action_used = True
     attacker.attacks_remaining = max(0, (attacker.attacks_remaining or 1) - 1)
@@ -1786,6 +1812,55 @@ def _execute_ai_movement(session, participant, target, attack=None, preferred_mo
     return None
 
 
+def _legendary_targets(boss, targets, action_obj):
+    """The targets a legendary action can reach. Moving is part of many of them, so allow half the speed."""
+    if boss.position_x == 0 and boss.position_y == 0:
+        return targets
+    _, max_range, _ = _parse_action_range(action_obj)
+    if action_obj.attack_type != 'saving_throw' and 'moves up to half' in action_obj.description:
+        max_range += (boss.speed or 30) // 2
+    return [t for t in targets if boss.get_distance_to(t) <= max_range]
+
+
+def _execute_legendary_save(session, boss, targets, action_obj, cost):
+    """Play out a legendary action that makes its targets roll a saving throw."""
+    from combat.condition_effects import is_auto_fail_save
+    from combat.models import CombatAction
+    from combat.monster_effects import inflict_conditions
+
+    if not action_obj.target_count_or_area:
+        targets = targets[:1]
+    dc, ability = action_obj.saving_throw_dc or 15, action_obj.saving_throw_ability or 'DEX'
+    rolls = list(action_obj.damage_rolls.all())
+    damage = sum(sum(random.randint(1, d.dice_sides) for _ in range(d.dice_count)) + d.damage_bonus for d in rolls)
+    damage_type = rolls[0].damage_type.name if rolls and rolls[0].damage_type else None
+    summaries = []
+    for target in targets:
+        roll, _ = roll_d20()
+        saved = not is_auto_fail_save(target, ability) and roll + target.get_save_modifier(ability) >= dc
+        taken = (damage // 2 if action_obj.half_damage_on_save else 0) if saved else damage
+        if taken:
+            target.take_damage(taken, damage_type=damage_type)
+        inflicted = [] if saved else inflict_conditions(session, boss, target, action_obj)
+        summaries.append(
+            f"{target.get_name()} {'saved' if saved else 'failed'}"
+            + (f", took {taken} damage" if taken else '') + (f", is {', '.join(inflicted)}" if inflicted else '')
+        )
+    desc = (
+        f"⚡ [LEGENDARY ACTION] {boss.get_name()} uses {action_obj.name}! {'; '.join(summaries)}. "
+        f"({boss.legendary_actions_remaining} legendary actions left)"
+    )
+    CombatAction.objects.create(
+        combat_session=session, actor=boss, action_type='legendary_action', attack_name=action_obj.name,
+        is_legendary_action=True, legendary_action_cost=cost, round_number=session.current_round,
+        turn_number=session.current_turn_index, description=desc,
+    )
+    return {
+        'type': 'legendary_action', 'actor': boss.get_name(), 'action_name': action_obj.name, 'cost': cost,
+        'remaining': boss.legendary_actions_remaining, 'message': desc,
+    }
+
+
 def execute_ai_legendary_action(session, boss, trigger_participant=None):
     """
     Evaluate and execute a legendary action for an enemy boss at the end of another creature's turn.
@@ -1844,12 +1919,20 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
 
     # Fallback to attack option (Cost 1) (Tail Attack, Bite, or first available)
     if not chosen_name:
-        for a in leg_actions:
-            if 'wing' not in a.name.lower():
+        # Only attacks and saving throws can be played out. Don't use the same one twice in a row
+        last_used = (boss.feature_uses or {}).get('last_legendary_action')
+        usable = [
+            a for a in leg_actions
+            if 'wing' not in a.name.lower() and (a.attack_type != 'utility' or a.damage_rolls.exists())
+        ]
+        for a in sorted(usable, key=lambda a: a.name == last_used):
+            if _legendary_targets(boss, targets, a):
                 chosen_name = a.name
-                chosen_cost = 1
+                chosen_cost = a.legendary_cost or 1
                 action_obj = a
                 break
+        if not chosen_name and leg_actions:
+            return None
 
     if not chosen_name and leg_models:
         for m in leg_models:
@@ -1939,6 +2022,13 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
             'message': desc,
         }
 
+    if action_obj and action_obj.action_type == 'legendary_action':
+        boss.feature_uses = {**(boss.feature_uses or {}), 'last_legendary_action': chosen_name}
+        boss.save(update_fields=['feature_uses'])
+        targets = _legendary_targets(boss, targets, action_obj)
+        if action_obj.attack_type == 'saving_throw':
+            return _execute_legendary_save(session, boss, targets, action_obj, chosen_cost)
+
     # Execute Single Target Attack (e.g. Tail Attack)
     target = min(targets, key=lambda t: boss.get_distance_to(t)) if (boss.position_x != 0 or boss.position_y != 0) else targets[0]
     attack_bonus = (action_obj and action_obj.attack_bonus) or 11
@@ -1955,7 +2045,11 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
                 dmg_dealt += sum(random.randint(1, d.dice_sides) for _ in range(d.dice_count)) + d.damage_bonus
         else:
             dmg_dealt = random.randint(12, 22)
-        target.take_damage(dmg_dealt, damage_type='bludgeoning')
+        first_type = dmg_rolls[0].damage_type if dmg_rolls else None
+        target.take_damage(dmg_dealt, damage_type=first_type.name if first_type else 'bludgeoning')
+        if action_obj and action_obj.conditions_inflicted.exists() and not action_obj.saving_throw_dc:
+            from combat.monster_effects import inflict_conditions
+            inflict_conditions(session, boss, target, action_obj)
 
     desc = (
         f"⚡ [LEGENDARY ACTION] {boss.get_name()} strikes {target.get_name()} with {chosen_name}! "

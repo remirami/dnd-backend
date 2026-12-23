@@ -57,7 +57,7 @@ BOSS_ENCOUNTERS = {
         {
             'name': 'The Blue Dragon Wyrmling',
             'boss_enemy_name': 'Blue Dragon',
-            'minions': ['Kobold'],
+            'minions': ['Kobold Warrior'],
             'flavor_text': 'Lightning crackles across the dunes as a young blue dragon descends from the storm.',
             'loot': {
                 'guaranteed_items': ['Stormcaller Spear'],
@@ -142,8 +142,8 @@ BOSS_ENCOUNTERS = {
     'plains': [
         {
             'name': 'The Warlord',
-            'boss_enemy_name': 'Hobgoblin',
-            'minions': ['Hobgoblin', 'Goblin'],
+            'boss_enemy_name': 'Hobgoblin Warrior',
+            'minions': ['Hobgoblin Warrior', 'Goblin Warrior'],
             'flavor_text': 'A battle-hardened hobgoblin warlord rallies their troops. "Form ranks! Show no mercy!"',
             'loot': {
                 'guaranteed_items': ["Warlord's Banner"],
@@ -153,8 +153,8 @@ BOSS_ENCOUNTERS = {
         },
         {
             'name': 'The Centaur Chieftain',
-            'boss_enemy_name': 'Centaur',
-            'minions': ['Centaur'],
+            'boss_enemy_name': 'Centaur Trooper',
+            'minions': ['Centaur Trooper'],
             'flavor_text': 'Hoofbeats thunder across the plains. The centaur tribes have united under a fierce chief.',
             'loot': {
                 'guaranteed_items': ["Tactical Commander's Helm"],
@@ -204,7 +204,7 @@ BOSS_ENCOUNTERS = {
         {
             'name': 'The Crime Lord',
             'boss_enemy_name': 'Assassin',
-            'minions': ['Thug', 'Spy'],
+            'minions': ['Tough', 'Spy'],
             'flavor_text': 'Shadows move unnaturally. The city\'s most feared assassin has accepted a contract on you.',
             'loot': {
                 'guaranteed_items': ["Assassin's Blade"],

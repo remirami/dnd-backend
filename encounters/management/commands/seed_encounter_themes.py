@@ -214,16 +214,16 @@ class Command(BaseCommand):
         # Bandit associations
         associate('bandit', 'Bandit', 'support', 100, 2, 6)
         associate('bandit', 'Bandit Captain', 'leader', 80, 1, 1)
-        associate('bandit', 'Thug', 'elite', 60, 1, 3)
+        associate('bandit', 'Tough', 'elite', 60, 1, 3)
         
         # Cultist associations  
         associate('cultist', 'Cultist', 'support', 100, 3, 8)
-        associate('cultist', 'Cult Fanatic', 'leader', 70, 1, 2)
+        associate('cultist', 'Cultist Fanatic', 'leader', 70, 1, 2)
         
         # Goblinoid associations
-        associate('tribal', 'Goblin', 'support', 100, 4, 10)
-        associate('tribal', 'Hobgoblin', 'elite', 70, 1, 4)
-        associate('tribal', 'Bugbear', 'primary', 60, 1, 2)
+        associate('tribal', 'Goblin Warrior', 'support', 100, 4, 10)
+        associate('tribal', 'Hobgoblin Warrior', 'elite', 70, 1, 4)
+        associate('tribal', 'Bugbear Warrior', 'primary', 60, 1, 2)
         
         # Undead associations
         associate('undead', 'Zombie', 'support', 100, 3, 8)

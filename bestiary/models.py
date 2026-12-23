@@ -392,6 +392,7 @@ class EnemyAction(models.Model):
     # Conditions and debuffs
     conditions_inflicted = models.ManyToManyField(Condition, blank=True, related_name="inflicted_by_actions")
     condition_save_end = models.BooleanField(default=False)
+    condition_ends_next_turn = models.BooleanField(default=False)
     
     # Recharge Mechanics (e.g. Breath Weapon Recharge 5-6)
     has_recharge = models.BooleanField(default=False)

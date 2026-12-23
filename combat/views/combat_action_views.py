@@ -262,7 +262,8 @@ class CombatActionMixin:
                 last_s_roll = 10
                 last_s_total = 10
 
-                from combat.condition_effects import is_auto_fail_save, is_condition_immune
+                from combat.condition_effects import is_auto_fail_save
+                from combat.monster_effects import inflict_conditions
 
                 for cur_target in aoe_targets:
                     save_mod = cur_target.get_save_modifier(save_ability)
@@ -291,14 +292,12 @@ class CombatActionMixin:
 
                     cond_applied = None
                     if not saved and matched_action.conditions_inflicted.exists():
-                        for c in matched_action.conditions_inflicted.all():
-                            if not is_condition_immune(cur_target, c.name):
-                                cur_target.conditions.add(c)
-                                cond_applied = c.name
-                                if c.name.lower() == 'prone' and getattr(cur_target, 'is_flying', False):
-                                    fall_dmg, fall_msg = cur_target.handle_flying_fall(session)
-                                    if fall_msg:
-                                        summary_messages.append(fall_msg)
+                        inflicted = inflict_conditions(session, attacker, cur_target, matched_action)
+                        cond_applied = ', '.join(inflicted) or None
+                        if 'prone' in [name.lower() for name in inflicted] and getattr(cur_target, 'is_flying', False):
+                            fall_dmg, fall_msg = cur_target.handle_flying_fall(session)
+                            if fall_msg:
+                                summary_messages.append(fall_msg)
 
                     if not saved:
                         last_saved = False
@@ -1194,7 +1193,12 @@ class CombatActionMixin:
                     extra_info.append("Great Weapon Master: Bonus attack unlocked this turn!")
 
             # Check condition riders on hit (e.g. Wolf bite knock prone)
-            if matched_action and matched_action.saving_throw_dc and matched_action.conditions_inflicted.exists():
+            if matched_action and matched_action.conditions_inflicted.exists() and not matched_action.saving_throw_dc:
+                from combat.monster_effects import inflict_conditions
+                inflicted = inflict_conditions(session, attacker, target, matched_action)
+                if inflicted:
+                    damage_breakdown += f" | Inflicted {', '.join(inflicted)}"
+            elif matched_action and matched_action.saving_throw_dc and matched_action.conditions_inflicted.exists():
                 rider_ability = matched_action.saving_throw_ability or 'STR'
                 rider_dc = matched_action.saving_throw_dc
                 t_mod = target.get_save_modifier(rider_ability)
@@ -1210,13 +1214,12 @@ class CombatActionMixin:
                 r_roll, r_breakdown = roll_d20(advantage=rider_adv, lucky=getattr(target, 'has_lucky_trait', lambda: False)())
                 aura_bon = getattr(target, 'get_aura_of_protection_bonus', lambda: 0)()
                 if (r_roll + t_mod + aura_bon) < rider_dc:
-                    cond_names = []
+                    from combat.condition_effects import is_condition_immune
+                    from combat.monster_effects import inflict_conditions
+                    cond_names = inflict_conditions(session, attacker, target, matched_action)
                     for c in matched_action.conditions_inflicted.all():
                         if is_condition_immune(target, c.name):
                             damage_breakdown += f" | Target is IMMUNE to {c.name}!"
-                            continue
-                        target.conditions.add(c)
-                        cond_names.append(c.name)
                     if cond_names:
                         damage_breakdown += f" | Inflicted {', '.join(cond_names)} (failed DC {rider_dc} {rider_ability} save: {r_breakdown}+{t_mod})"
 

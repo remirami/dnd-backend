@@ -90,6 +90,11 @@ class CombatSession(models.Model):
                 except Exception:
                     pass
 
+        if previous_participant and previous_participant.current_hp > 0:
+            from combat.monster_effects import repeat_saves
+            previous_participant.refresh_from_db(fields=['feature_uses'])
+            repeat_saves(self, previous_participant)
+
         # Advance turn index, wrapping around to new rounds and skipping dead/defeated participants
         max_steps = len(participants) + 1
         steps = 0
@@ -741,6 +746,12 @@ class CombatParticipant(models.Model):
                 first_word = self.name.split()[0] if self.name.split() else ''
                 if first_word:
                     enemy = EnemyModel.objects.filter(name__iexact=first_word).first()
+                # 4. A name from before SRD 5.2 (e.g. "Goblin 1" -> "Goblin Warrior")
+                if not enemy:
+                    from bestiary.srd_monsters import current_name
+                    new_name = current_name(self.name) or current_name(base_name) or current_name(first_word)
+                    if new_name:
+                        enemy = EnemyModel.objects.filter(name__iexact=new_name).first()
         self._resolved_enemy_cache = enemy
         return enemy
 
@@ -1609,6 +1620,12 @@ class CombatParticipant(models.Model):
 
     def get_save_modifier(self, ability) -> int:
         """Get the saving throw modifier for an ability: ability modifier plus proficiency if proficient."""
+        if not self.character and ability:
+            # A monster's stat block lists the saves it's better at
+            stats = getattr(self.resolve_enemy(), 'stats', None)
+            listed = getattr(stats, f'{ability.strip().lower()[:3]}_save', None)
+            if listed is not None:
+                return listed
         modifier = self.get_ability_modifier(ability)
         if self.is_proficient_in_save(ability):
             modifier += self.character.proficiency_bonus
