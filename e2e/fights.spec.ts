@@ -238,3 +238,36 @@ test('a rogue dodges uncannily, takes aim and trips their enemy', async ({ page,
   expect(description).toContain('Steady Aim');
   expect(description).toMatch(/MISS|Trip: (made|failed) the DEX save/i);
 });
+
+test('a monk starts and ends the vibrations of a Quivering Palm', async ({ page, startFight }) => {
+  const fight = await startFight('Ogre', data().monk);
+  // Let the ogre come close
+  await fight.endTurnsUntil(async () => {
+    const [one, other] = (await fight.session()).participants;
+    return Math.max(Math.abs(one.position_x - other.position_x), Math.abs(one.position_y - other.position_y)) <= 5;
+  });
+  const said = async (text: RegExp) => (await fight.actions()).some((a) => text.test(a.description));
+  const openFeatures = () => page.getByRole('button', { name: /Features/ }).first().click();
+
+  await openFeatures();
+  expect((await fight.heroState()).class_actions.map((a: { name: string }) => a.name)).toContain('Quivering Palm');
+  // Websites from before class features have no buttons for them
+  if (!(await page.getByText('✨ Quivering Palm').count())) return;
+  for (let turn = 0; turn < 6 && !(await said(/vibrations start/)); turn++) {
+    if (turn) {
+      await fight.endTurn();
+      await openFeatures();
+    }
+    await page.getByRole('button', { name: 'Prepare' }).click();
+    await expect.poll(async () => (await fight.heroState()).feature_uses.quivering_palm_ready).toBe(true);
+    await page.getByRole('button', { name: /Arsenal/ }).first().click();
+    await page.getByRole('button', { name: /Unarmed Strike/ }).first().click();
+    await expect.poll(async () => (await fight.heroState()).attacks_remaining).toBeLessThan(2);
+  }
+  expect(await said(/vibrations start/)).toBe(true);
+
+  await fight.endTurn();
+  await openFeatures();
+  await page.getByRole('button', { name: 'Release' }).click();
+  await expect.poll(() => said(/ends the vibrations of Quivering Palm in Ogre/)).toBe(true);
+});

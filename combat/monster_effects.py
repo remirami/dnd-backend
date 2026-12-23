@@ -80,6 +80,7 @@ def inflict_conditions(session, source, target, action):
 def repeat_saves(session, participant):
     """At the end of a creature's turn, let it save again against the conditions that allow it."""
     from combat.models import CombatAction
+    from combat.srd_class_triggers import rescue_save, save_advantage
 
     save_ends = (participant.feature_uses or {}).get('save_ends')
     if not save_ends:
@@ -89,8 +90,9 @@ def repeat_saves(session, participant):
         if name not in active:
             del save_ends[name]
             continue
-        roll, _ = roll_d20()
-        total = roll + participant.get_save_modifier(save['ability'])
+        roll, _ = roll_d20(advantage=save_advantage(participant, save['ability']))
+        total, _ = rescue_save(
+            participant, save['ability'], roll, roll + participant.get_save_modifier(save['ability']), save['dc'], [name])
         success = total >= save['dc']
         if success:
             participant.conditions.remove(active[name])
