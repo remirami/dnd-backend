@@ -1314,11 +1314,7 @@ def can_heal_target(target, spell_name):
         return True
     
     # Check enemy creature type
-    if target.encounter_enemy and target.encounter_enemy.enemy:
-        enemy_type = (target.encounter_enemy.enemy.creature_type or '').lower()
-        if enemy_type in ['undead', 'construct']:
-            return False
-    return True
+    return target.get_creature_type() not in ('undead', 'construct')
 
 
 def apply_spell_post_effects(caster, target, spell_name, hit_or_save_failed=True):

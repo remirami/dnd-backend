@@ -182,6 +182,29 @@ test('a spell cast on the page follows SRD 5.2', async ({ page, startFight }) =>
   }
 });
 
+test('fire does nothing to a Fire Elemental', async ({ page, startFight }) => {
+  const fight = await startFight('Fire Elemental', data().caster);
+  const bolts = async () => (await fight.actions()).filter((action) => action.attack_name === 'Fire Bolt');
+  const elemental = async () => (await fight.session()).participants.find((p: { id: number }) => p.id !== fight.hero);
+  const { current_hp } = await elemental();
+  // It has to come close first: some battlefields start with a pillar in between, and the bolt can miss
+  for (let turn = 1; turn <= 10; turn++) {
+    await fight.endTurn();
+    await page.getByRole('button', { name: /Spellbook/ }).first().click();
+    await page.getByRole('button', { name: /Fire Bolt/ }).first().click();
+    await page.getByRole('button', { name: 'Cast Fire Bolt' }).click();
+    await expect.poll(async () => (await bolts()).length).toBe(turn);
+    const bolt = (await bolts()).at(-1)!;
+    if (/HIT/.test(bolt.description)) {
+      expect(bolt.description).toContain('IMMUNE to fire!');
+      expect(bolt.damage_amount).toBe(0);
+      expect((await elemental()).current_hp).toBe(current_hp);
+      return;
+    }
+  }
+  throw new Error('No Fire Bolt hit');
+});
+
 test('a druid keeps their hit points in Wild Shape, and can change back', async ({ page, startFight }) => {
   const fight = await startFight('Zombie', data().druid);
   const openFeatures = () => page.getByRole('button', { name: /Features/ }).first().click();

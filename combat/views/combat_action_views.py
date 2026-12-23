@@ -167,13 +167,8 @@ class CombatActionMixin:
         proficiency = True
 
         # Resolve enemy model (either from encounter or by name for practice mode)
-        resolved_enemy = None
-        if attacker.encounter_enemy:
-            resolved_enemy = attacker.encounter_enemy.enemy
-        elif attacker.participant_type == 'enemy' and attacker.name:
-            from bestiary.models import Enemy as EnemyModel
-            resolved_enemy = EnemyModel.objects.filter(name=attacker.name).first()
-        
+        resolved_enemy = attacker.resolve_enemy()
+
         matched_action = None
         if attacker.character:
             # 1. Check if explicitly an Unarmed Strike / Martial Arts Strike
@@ -922,6 +917,8 @@ class CombatActionMixin:
         concentration_broken = False
         attack_damage_type = None
         typed_damage = []  # (amount, type) for monster attacks that deal several types
+        extra_damage = []  # (amount, type) on top of a weapon's own damage
+        resistance_note = ''
         attack_resistance_info = None
         extra_info = []
         smite_total = 0
@@ -1047,6 +1044,7 @@ class CombatActionMixin:
                             smite_rolls = [random.randint(1, 8) for _ in range(dice_count)]
                             smite_total = sum(smite_rolls)
                             damage_amount += smite_total
+                            extra_damage.append((smite_total, 'radiant'))
                             damage_breakdown += f" | ⚡ Divine Smite ({dice_count}d8): +{smite_total} Radiant ({', '.join(map(str, smite_rolls))})"
                 except Exception:
                     pass
@@ -1108,24 +1106,29 @@ class CombatActionMixin:
                     hm_rolls = [random.randint(1, 6) for _ in range(hm_dice)]
                     hm_dmg = sum(hm_rolls)
                     damage_amount += hm_dmg
+                    if attacker.uses_srd_5_2():
+                        extra_damage.append((hm_dmg, 'force'))
                     damage_breakdown += f" | 🏹 Hunter's Mark (+{hm_dmg})"
                 if attacker.has_buff('hex') and _is_quarry(attacker, target, 'hex'):
                     hex_dice = 2 if critical else 1
                     hex_rolls = [random.randint(1, 6) for _ in range(hex_dice)]
                     hex_dmg = sum(hex_rolls)
                     damage_amount += hex_dmg
+                    extra_damage.append((hex_dmg, 'necrotic'))
                     damage_breakdown += f" | 🔮 Hex (+{hex_dmg} necrotic)"
                 if attacker.has_buff('divine favor'):
                     df_dice = 2 if critical else 1
                     df_rolls = [random.randint(1, 4) for _ in range(df_dice)]
                     df_dmg = sum(df_rolls)
                     damage_amount += df_dmg
+                    extra_damage.append((df_dmg, 'radiant'))
                     damage_breakdown += f" | ⚔️ Divine Favor (+{df_dmg} radiant)"
                 if attacker.has_buff("crusader's mantle"):
                     cm_dice = 2 if critical else 1
                     cm_rolls = [random.randint(1, 4) for _ in range(cm_dice)]
                     cm_dmg = sum(cm_rolls)
                     damage_amount += cm_dmg
+                    extra_damage.append((cm_dmg, 'radiant'))
                     damage_breakdown += f" | ☀️ Crusader's Mantle (+{cm_dmg} radiant)"
                 if attacker.has_buff('enlarge/reduce'):
                     en_dice = 2 if critical else 1
@@ -1149,9 +1152,14 @@ class CombatActionMixin:
                     damage_breakdown += f" | 🎯 Favored Enemy ({f_type_str})"
                     extra_info.append(f"Favored Enemy ({f_type_str})")
 
+            if extra_damage:
+                # Each type is resisted on its own
+                base = damage_amount - sum(amount for amount, _ in typed_damage + extra_damage)
+                typed_damage = [(base, attack_damage_type), *typed_damage, *extra_damage]
             _new_hp, concentration_broken = target.take_damage(
                 damage_amount, damage_type=attack_damage_type, is_critical=critical, damage_parts=typed_damage)
             attack_resistance_info = getattr(target, 'last_resistance_info', None)
+            damage_dealt, resistance_note = target.last_damage_dealt, target.resistance_note()
             if getattr(target, 'last_relentless_endurance_triggered', False):
                 damage_breakdown += " | 🛡️ Relentless Endurance: Kept at 1 HP!"
             if getattr(target, 'last_relentless_rage_triggered', False):
@@ -1247,6 +1255,7 @@ class CombatActionMixin:
             if mastery_hit_res and mastery_hit_res.get('annotation'):
                 damage_breakdown += f" | {mastery_hit_res['annotation']}"
                 mastery_res = mastery_hit_res
+            damage_amount = damage_dealt  # what the target really took
         else:
             # 2024 Weapon Mastery: Graze (Deal ability modifier damage on miss)
             from combat.weapon_mastery import apply_mastery_on_miss
@@ -1290,6 +1299,7 @@ class CombatActionMixin:
             is_advantage=final_advantage,
             is_disadvantage=final_disadvantage,
             description=f"{roll_annotation} | {attack_breakdown}" + (f" | {damage_breakdown}" if (not hit and damage_breakdown) else "")
+                + resistance_note
         )
         
         # 2024 Weapon Mastery: Nick (Off-hand attack made as part of Attack action instead of Bonus Action)
@@ -1932,19 +1942,14 @@ class CombatActionMixin:
                 else:
                     t_damage = sum(dart_rolls)
                     _new_hp, concentration_broken = t.take_damage(t_damage, damage_type='force')
+                    t_damage = t.last_damage_dealt
                     rolls_breakdown = " + ".join(str(r) for r in dart_rolls)
                     dart_word = "dart" if darts_count == 1 else "darts"
                     t_desc = f"{caster.get_name()} casts Magic Missile, striking {t.get_name()} with {darts_count} {dart_word} for {t_damage} force damage! ({rolls_breakdown})"
 
                 t_resistance_info = getattr(t, 'last_resistance_info', None)
-                if t_resistance_info:
-                    rtype = t_resistance_info.get('type', '')
-                    if rtype == 'immunity':
-                        t_desc += f" [IMMUNE to {t_resistance_info.get('damage_type', '')}!]"
-                    elif rtype == 'resistance':
-                        t_desc += f" [RESISTED {t_resistance_info.get('damage_type', '')} — half damage]"
-                    elif rtype == 'vulnerability':
-                        t_desc += f" [VULNERABLE to {t_resistance_info.get('damage_type', '')} — double damage!]"
+                if not is_shielded:
+                    t_desc += t.resistance_note()
 
                 target_results.append({
                     "target_id": t.id,
@@ -2205,8 +2210,8 @@ class CombatActionMixin:
         caster_lvl = 1
         if caster.character:
             caster_lvl = caster.character.level or 1
-        elif caster.encounter_enemy:
-            cr_val = getattr(caster.encounter_enemy.enemy, 'challenge_rating', None) or 1
+        elif caster.resolve_enemy():
+            cr_val = caster.resolve_enemy().challenge_rating or 1
             try:
                 caster_lvl = int(float(cr_val))
             except (ValueError, TypeError):
@@ -2415,7 +2420,7 @@ class CombatActionMixin:
                 from combat.spell_rules import can_heal_target
                 if not can_heal_target(t, spell_name):
                     t_healing = 0
-                    c_type = getattr(getattr(t.encounter_enemy, 'enemy', None), 'creature_type', 'undead') if t.encounter_enemy else 'undead'
+                    c_type = t.get_creature_type() or 'undead'
                     rider_str += f" [No effect on {c_type}]"
                 else:
                     has_circle_of_mortality = False
@@ -2559,9 +2564,12 @@ class CombatActionMixin:
                     if thp_g > 0:
                         rider_str += f" [Dark One's Blessing: +{thp_g} Temp HP]"
 
-            if rule_def.get('heals_caster_half') and t_damage > 1:
-                caster.heal(t_damage // 2)
-                rider_str += f" [{caster.get_name()} regains {t_damage // 2} HP]"
+            # What the target really took, after resistances
+            damage_dealt = t.last_damage_dealt if t_damage > 0 else 0
+            resist_str = t.resistance_note() if t_damage > 0 else ''
+            if rule_def.get('heals_caster_half') and damage_dealt > 1:
+                caster.heal(damage_dealt // 2)
+                rider_str += f" [{caster.get_name()} regains {damage_dealt // 2} HP]"
             if clean_spell_name == 'befuddlement' and t_save_success is False:
                 t.add_buff('Befuddlement', caster_id=caster.id, concentration=False,
                            description="Can't cast spells or take the Magic action.")
@@ -2678,7 +2686,7 @@ class CombatActionMixin:
                 "attack_rolls": [
                     {key: a[key] for key in ('roll', 'total', 'ac', 'hit', 'critical', 'text')} for a in attack_rolls
                 ],
-                "damage": t_damage,
+                "damage": damage_dealt,
                 "healing": t_healing,
                 "concentration_broken": concentration_broken,
                 "condition_applied": t_cond.name if t_cond else None,
@@ -2689,17 +2697,6 @@ class CombatActionMixin:
             })
 
             # Create individual action log
-            # Build resistance annotation for combat log
-            resist_str = ""
-            if t_resistance_info:
-                rtype = t_resistance_info.get('type', '')
-                if rtype == 'immunity':
-                    resist_str = f" [IMMUNE to {t_resistance_info.get('damage_type', '')}!]"
-                elif rtype == 'resistance':
-                    resist_str = f" [RESISTED {t_resistance_info.get('damage_type', '')} — half damage]"
-                elif rtype == 'vulnerability':
-                    resist_str = f" [VULNERABLE to {t_resistance_info.get('damage_type', '')} — double damage!]"
-
             cond_str = ""
             if t_cond:
                 cond_str = f" [{t_cond.name.capitalize()} applied]"
@@ -2717,7 +2714,7 @@ class CombatActionMixin:
             elif t_damage > 0:
                 save_str = f" (rolled {t_save_total} vs DC {save_dc} - {'SAVED' if t_save_success else 'FAILED'})" if save_type else ""
                 dmg_type_str = f" {spell_damage_type}" if spell_damage_type else ""
-                t_desc = f"{caster.get_name()} casts {spell_name} on {t.get_name()} for {t_damage}{dmg_type_str} damage{save_str}{pushed_str}{resist_str}{cond_str}{rider_str}"
+                t_desc = f"{caster.get_name()} casts {spell_name} on {t.get_name()} for {damage_dealt}{dmg_type_str} damage{save_str}{pushed_str}{resist_str}{cond_str}{rider_str}"
             elif attack_hit is False and not save_type:
                 t_desc = f"{caster.get_name()} casts {spell_name} on {t.get_name()} and misses{rider_str}"
             else:
@@ -2742,7 +2739,7 @@ class CombatActionMixin:
                 critical=shown.get('critical', False),
                 is_advantage=shown.get('advantage', False),
                 is_disadvantage=shown.get('disadvantage', False),
-                damage_amount=t_damage if t_damage > 0 else None,
+                damage_amount=damage_dealt if t_damage > 0 else None,
                 save_type=save_type if save_type else None,
                 save_dc=save_dc,
                 save_roll=t_save_roll,
@@ -4861,14 +4858,13 @@ class CombatActionMixin:
                 raw_d20, _ = roll_d20()
                 atk_bonus = 2
                 dmg_str = "1d6+2"
+                dmg_rolls = []
                 resolved_enemy = enemy.resolve_enemy()
                 if resolved_enemy:
                     melee_act = resolved_enemy.actions.filter(attack_type='melee_weapon').first()
                     if melee_act:
                         atk_bonus = melee_act.attack_bonus or 2
                         dmg_rolls = list(melee_act.damage_rolls.all())
-                        if dmg_rolls:
-                            dmg_str = " + ".join([d.formula for d in dmg_rolls])
                 elif enemy.character and enemy.character.stats:
                     atk_bonus = enemy.character.stats.strength_modifier + 2
                 
@@ -4879,16 +4875,23 @@ class CombatActionMixin:
                 damage_dealt = 0
                 desc_extra = ""
                 if hit:
-                    dmg_amount, _ = calculate_damage(dmg_str, critical=(raw_d20 == 20))
-                    damage_dealt = max(1, dmg_amount)
-                    participant.take_damage(damage_dealt)
+                    crit = raw_d20 == 20
+                    weapon = enemy.get_equipped_weapon('main_hand')
+                    # Each type is resisted on its own
+                    parts = [
+                        (calculate_damage(d.formula, critical=crit)[0], d.damage_type) for d in dmg_rolls
+                    ] or [(calculate_damage(dmg_str, critical=crit)[0], weapon.damage_type if weapon else None)]
+                    participant.take_damage(
+                        max(1, sum(amount for amount, _ in parts)), damage_type=parts[0][1], damage_parts=parts)
+                    damage_dealt = participant.last_damage_dealt
+                    desc_extra = participant.resistance_note()
                     if participant.current_hp <= 0:
                         mover_fell_unconscious = True
                     # Sentinel: Speed becomes 0 on hit
                     if hasattr(enemy, 'has_sentinel') and enemy.has_sentinel():
                         sentinel_applied, sentinel_msg = apply_sentinel_opportunity_hit(participant, enemy)
                         if sentinel_applied:
-                            desc_extra = f" {sentinel_msg}"
+                            desc_extra += f" {sentinel_msg}"
                             mover_halted_by_sentinel = True
                             if 0 <= provoke_step < len(move_path):
                                 halt_tile = move_path[provoke_step]

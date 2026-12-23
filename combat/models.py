@@ -1376,8 +1376,8 @@ class CombatParticipant(models.Model):
 
         if self.character and hasattr(self.character, 'stats') and self.character.stats:
             base = self.character.stats.speed or 30
-        elif self.encounter_enemy and self.encounter_enemy.enemy and hasattr(self.encounter_enemy.enemy, 'stats') and self.encounter_enemy.enemy.stats:
-            base = self.encounter_enemy.enemy.stats.speed or 30
+        elif hasattr(self.resolve_enemy(), 'stats'):
+            base = self.resolve_enemy().stats.speed or 30
         else:
             base = 30
 
@@ -2038,6 +2038,8 @@ class CombatParticipant(models.Model):
         return base_ac
 
     
+    last_damage_dealt = 0  # by the latest take_damage, after resistances
+
     @staticmethod
     def _damage_type_name(damage_type):
         return str(getattr(damage_type, 'name', None) or damage_type or '').lower()
@@ -2053,7 +2055,21 @@ class CombatParticipant(models.Model):
             'damage_type': ' and '.join(info['damage_type'] for info in infos),
             'original_damage': sum(info['original_damage'] for info in infos),
             'actual_damage': sum(info['actual_damage'] for info in infos),
+            'parts': infos,
         }
+
+    def resistance_note(self):
+        """What the last damage's resistances did, for the combat log. Empty when they did nothing."""
+        info = getattr(self, 'last_resistance_info', None)
+        if not info:
+            return ''
+        texts = {
+            'immunity': 'IMMUNE to {}!',
+            'resistance': 'RESISTED {}: {} instead of {}',
+            'vulnerability': 'VULNERABLE to {}: {} instead of {}!',
+        }
+        return ''.join(
+            f" [{texts[part['type']].format(part['damage_type'] or 'it', part['actual_damage'], part['original_damage'])}]" for part in info.get('parts', [info]))
 
     def _resist_damage(self, amount, dtype_name):
         """Damage of one type after resistance, immunity or vulnerability, and details of what changed it."""
@@ -2078,9 +2094,9 @@ class CombatParticipant(models.Model):
                 }
         
         # 2. Check EnemyResistance (for enemy targets taking damage)
-        if not was_resisted and dtype_name and self.encounter_enemy:
+        enemy = self.resolve_enemy() if not was_resisted and dtype_name else None
+        if enemy:
             try:
-                enemy = self.encounter_enemy.enemy
                 resistance = enemy.resistances.filter(
                     damage_type__name__iexact=dtype_name
                 ).first()
@@ -2195,7 +2211,8 @@ class CombatParticipant(models.Model):
         resisted on its own.
 
         Returns (current_hp, concentration_broken).
-        Sets self.last_resistance_info to a dict with details, or None.
+        Sets self.last_resistance_info to a dict with details, or None, and self.last_damage_dealt
+        to the damage after resistances.
         """
         dtype_name = self._damage_type_name(damage_type)
         parts = [[part, self._damage_type_name(name)] for part, name in damage_parts or [] if part > 0]
@@ -2207,6 +2224,7 @@ class CombatParticipant(models.Model):
 
         results = [self._resist_damage(part, name) for part, name in parts]
         actual_damage = sum(actual for actual, _ in results)
+        self.last_damage_dealt = actual_damage
         self.last_resistance_info = self._combine_resistance_info([info for _, info in results if info])
 
         self.last_relentless_endurance_triggered = False
@@ -2601,13 +2619,9 @@ class CombatParticipant(models.Model):
 
     def get_creature_type(self):
         """Get creature type ('undead', 'fiend', 'humanoid', 'beast', etc.)"""
-        if self.encounter_enemy and self.encounter_enemy.enemy:
-            return (self.encounter_enemy.enemy.creature_type or '').lower()
-        if self.participant_type == 'enemy' and self.name:
-            from bestiary.models import Enemy
-            enemy = Enemy.objects.filter(name=self.name).first()
-            if enemy:
-                return (enemy.creature_type or '').lower()
+        enemy = self.resolve_enemy()
+        if enemy:
+            return (enemy.creature_type or '').lower()
         if self.character:
             return 'humanoid'
         return ''
@@ -2622,14 +2636,8 @@ class CombatParticipant(models.Model):
 
     def get_challenge_rating_value(self):
         """Get challenge rating as float value (e.g. 0.5 for 1/2)"""
-        cr_str = None
-        if self.encounter_enemy and self.encounter_enemy.enemy:
-            cr_str = self.encounter_enemy.enemy.challenge_rating
-        elif self.participant_type == 'enemy' and self.name:
-            from bestiary.models import Enemy
-            enemy = Enemy.objects.filter(name=self.name).first()
-            if enemy:
-                cr_str = enemy.challenge_rating
+        enemy = self.resolve_enemy()
+        cr_str = enemy.challenge_rating if enemy else None
         
         if not cr_str:
             return 0.0
