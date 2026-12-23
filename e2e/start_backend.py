@@ -19,6 +19,8 @@ from django.core.management import call_command  # noqa: E402
 from rest_framework_simplejwt.tokens import RefreshToken  # noqa: E402
 
 from bestiary.models import Enemy  # noqa: E402
+from campaigns.class_features_data import get_all_features_up_to_level  # noqa: E402
+from campaigns.srd_classes import grant_feature  # noqa: E402
 from characters.models import (  # noqa: E402
     Character,
     CharacterBackground,
@@ -62,10 +64,19 @@ for name, level in (('Poison Spray', 0), ('Chromatic Orb', 1), ('Hex', 1)):
     CharacterSpell.objects.create(
         character=caster, spell=Spell.objects.get(name=name), name=name, level=level, is_prepared=True)
 
+druid_class, _ = CharacterClass.objects.get_or_create(name='druid', defaults={'hit_dice': 'd8'})
+druid = Character.objects.create(
+    user=user, name='Tough Dara', level=5, character_class=druid_class, race=human, ruleset_version='2024')
+CharacterStats.objects.create(character=druid, wisdom=16, hit_points=5000, max_hit_points=5000, armor_class=10)
+for features in get_all_features_up_to_level('druid', 5, '2024').values():
+    for feature in features:
+        grant_feature(druid, feature, 'Druid')
+
 (HERE / '.data.json').write_text(json.dumps({
     'token': str(RefreshToken.for_user(user).access_token),
     'heroes': heroes,
     'caster': caster.pk,
+    'druid': druid.pk,
     'monsters': dict(Enemy.objects.values_list('name', 'pk')),
 }))
 

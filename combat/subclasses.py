@@ -13,6 +13,7 @@ import math
 import random
 from typing import Dict, Any, Optional, Tuple
 
+from combat.class_resources import is_srd_5_2
 from combat.utils import roll_d20
 
 
@@ -27,6 +28,14 @@ def _get_subclass_name(participant) -> str:
         if sub and isinstance(sub, str):
             return sub.strip().lower()
     return ""
+
+
+def _chosen_option(participant, feature_name: str) -> str:
+    """The lowercase option that a character picked for a feature, or ''."""
+    if not getattr(participant, 'character', None):
+        return ''
+    feature = participant.character.features.filter(name=feature_name).first()
+    return str(feature.selection[0]).lower() if feature and feature.selection else ''
 
 
 def _has_feature_named(participant, feature_name: str) -> bool:
@@ -73,7 +82,10 @@ def is_champion(participant) -> bool:
     sub = _get_subclass_name(participant)
     if 'champion' in sub:
         return True
-    return _has_feature_named(participant, 'improved critical') or _has_feature_named(participant, 'champion')
+    if _has_feature_named(participant, 'improved critical'):
+        return True
+    # A Barbarian's Primal Champion has nothing to do with it
+    return _has_feature_named(participant, 'champion') and not _has_feature_named(participant, 'primal champion')
 
 
 def get_critical_threshold(participant) -> int:
@@ -162,6 +174,9 @@ def resolve_colossus_slayer(attacker, target, is_critical: bool = False) -> Tupl
     Returns (extra_damage_amount, annotation_string).
     """
     if not is_hunter(attacker) or not target:
+        return 0, ""
+
+    if _chosen_option(attacker, "Hunter's Prey") == 'horde breaker':
         return 0, ""
 
     if attacker.feature_uses and attacker.feature_uses.get('colossus_slayer_used_this_turn'):
@@ -698,11 +713,12 @@ def resolve_lands_aid(
     # Wild Shape uses check
     if not isinstance(druid.feature_uses, dict):
         druid.feature_uses = {}
-    ws_uses = druid.feature_uses.get('wild_shape_uses', 2)
+    ws_uses = (druid.get_wild_shape_uses_remaining() if getattr(druid, 'character', None)
+               else druid.feature_uses.get('wild_shape_uses_remaining', 2))
     if ws_uses <= 0:
         return {'success': False, 'message': 'No Wild Shape uses remaining to activate Land\'s Aid.'}
 
-    druid.feature_uses['wild_shape_uses'] = ws_uses - 1
+    druid.feature_uses['wild_shape_uses_remaining'] = ws_uses - 1
     druid.action_used = True
     druid.attacks_remaining = 0
     druid.save(update_fields=['feature_uses', 'action_used', 'attacks_remaining'])
@@ -786,7 +802,7 @@ def resolve_lands_aid(
 
 
 def has_lands_stride(participant) -> bool:
-    """Check if participant has Land's Stride (Level 6+ Circle of the Land Druid)."""
+    """Check if participant has Land's Stride (Level 6+ Circle of the Land Druid, not in the SRD 5.2)."""
     if not participant:
         return False
     if is_land_druid(participant):
@@ -795,7 +811,7 @@ def has_lands_stride(participant) -> bool:
             lvl = participant.character.level
         elif participant.feature_uses and isinstance(participant.feature_uses, dict):
             lvl = int(participant.feature_uses.get('level', 6))
-        if lvl >= 6:
+        if lvl >= 6 and not is_srd_5_2(getattr(participant, 'character', None)):
             return True
     return _has_feature_named(participant, "land's stride") or _has_feature_named(participant, 'lands stride')
 
@@ -850,6 +866,10 @@ def get_draconic_ancestor_element(participant) -> str:
     """Get the elemental damage type associated with this Draconic Sorcerer's ancestor."""
     if not participant:
         return 'fire'
+    # In the SRD 5.2, the damage type is chosen with Elemental Affinity
+    chosen = _chosen_option(participant, 'Elemental Affinity')
+    if chosen:
+        return chosen
     if participant.feature_uses and isinstance(participant.feature_uses, dict):
         ancestor = participant.feature_uses.get('dragon_ancestor') or participant.feature_uses.get('draconic_ancestor')
         if ancestor and isinstance(ancestor, str):
@@ -951,6 +971,11 @@ def has_elemental_affinity_resistance(participant, damage_type: str) -> bool:
     """Check if participant currently has active Elemental Affinity damage resistance."""
     if not participant or not damage_type:
         return False
+    # Permanent in the SRD 5.2
+    if (is_srd_5_2(getattr(participant, 'character', None)) and is_draconic_sorcerer(participant)
+            and (participant.character.level or 1) >= 6
+            and _chosen_option(participant, 'Elemental Affinity') == damage_type.strip().lower()):
+        return True
     if not participant.feature_uses or not isinstance(participant.feature_uses, dict):
         return False
     active_elem = participant.feature_uses.get('elemental_affinity_resistance')

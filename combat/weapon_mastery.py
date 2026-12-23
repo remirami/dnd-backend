@@ -164,10 +164,8 @@ def apply_mastery_on_hit(
         result['annotation'] = "😵 Sap: Target has Disadvantage on their next attack!"
 
     elif mastery == 'Slow' and damage_amount > 0:
-        if not isinstance(target.feature_uses, dict):
-            target.feature_uses = {}
-        target.feature_uses['slowed_speed_reduction'] = 10
-        target.save(update_fields=['feature_uses'])
+        from combat.turn_effects import until_next_turn
+        until_next_turn(attacker, target, {'slowed_speed_reduction': 10})
         result['target_slowed'] = True
         result['annotation'] = "🐢 Slow: Target speed reduced by 10 ft!"
 

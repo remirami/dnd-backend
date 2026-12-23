@@ -4,7 +4,9 @@ from bestiary.serializers import ConditionSerializer, DamageTypeSerializer
 from characters.serializers import CharacterSerializer
 from encounters.serializers import EncounterEnemySerializer, EncounterSerializer
 
+from .class_resources import by_level
 from .models import CombatAction, CombatLog, CombatParticipant, CombatSession, EnvironmentalEffect, ParticipantPosition
+from .sorcery import TWINNED_SPELLS
 
 
 class CombatParticipantSerializer(serializers.ModelSerializer):
@@ -186,6 +188,8 @@ class CombatParticipantSerializer(serializers.ModelSerializer):
             data['feature_uses'] = feature_uses
             class_name = getattr(instance.character.character_class, 'name', '').lower()
             char_features = instance.character.features.all()
+            srd_5_2 = instance.uses_srd_5_2()
+            data['uses_srd_5_2'] = srd_5_2
             
             # Paladin features
             is_paladin = instance.is_paladin()
@@ -212,7 +216,9 @@ class CombatParticipantSerializer(serializers.ModelSerializer):
                 fighter_level = instance.character.level or 1
                 has_action_surge = fighter_level >= 2 or any('action surge' in f.name.lower() for f in char_features)
                 data['has_action_surge'] = has_action_surge
-                data['second_wind_used'] = bool(feature_uses.get('second_wind_used', False))
+                data['second_wind_remaining'] = instance.get_second_wind_uses_remaining()
+                data['second_wind_max'] = instance.get_second_wind_max_uses()
+                data['second_wind_used'] = data['second_wind_remaining'] <= 0
                 if has_action_surge:
                     data['action_surge_used'] = bool(feature_uses.get('action_surge_used', False))
                     data['action_surge_available'] = not feature_uses.get('action_surge_used', False)
@@ -244,8 +250,10 @@ class CombatParticipantSerializer(serializers.ModelSerializer):
                 data['has_divine_smite'] = paladin_level >= 2
                 data['channel_divinity_remaining'] = instance.get_channel_divinity_uses_remaining()
                 data['channel_divinity_max'] = instance.get_channel_divinity_max_uses()
+                data['can_turn_the_unholy'] = not srd_5_2 or any(
+                    'turn the unholy' in f.name.lower() for f in char_features)
 
-            # Cleric features (Channel Divinity: Turn Undead, Preserve Life, Destroy Undead)
+            # Cleric features (Channel Divinity: Turn Undead, Preserve Life, Destroy / Sear Undead)
             is_cleric = instance.is_cleric()
             data['is_cleric'] = is_cleric
             if is_cleric:
@@ -253,18 +261,11 @@ class CombatParticipantSerializer(serializers.ModelSerializer):
                 data['channel_divinity_remaining'] = instance.get_channel_divinity_uses_remaining()
                 data['channel_divinity_max'] = instance.get_channel_divinity_max_uses()
                 data['can_turn_undead'] = cleric_level >= 2
-                if cleric_level >= 17:
-                    data['destroy_undead_cr'] = 4.0
-                elif cleric_level >= 14:
-                    data['destroy_undead_cr'] = 3.0
-                elif cleric_level >= 11:
-                    data['destroy_undead_cr'] = 2.0
-                elif cleric_level >= 8:
-                    data['destroy_undead_cr'] = 1.0
-                elif cleric_level >= 5:
-                    data['destroy_undead_cr'] = 0.5
-                else:
-                    data['destroy_undead_cr'] = None
+                data['destroy_undead_cr'] = None if srd_5_2 else (
+                    by_level(cleric_level, {5: 0.5, 8: 1.0, 11: 2.0, 14: 3.0, 17: 4.0}) or None)
+                data['sear_undead_dice'] = None
+                if srd_5_2 and cleric_level >= 5:
+                    data['sear_undead_dice'] = f"{max(1, instance.get_ability_modifier('WIS'))}d8"
 
             # Monk features (Ki: Flurry of Blows, Patient Defense, Step of the Wind, Stunning Strike)
             is_monk = instance.is_monk()
@@ -312,7 +313,11 @@ class CombatParticipantSerializer(serializers.ModelSerializer):
                 data['sorcery_points_max'] = sp_info.get('max', 0)
                 data['sorcery_points_current'] = sp_info.get('current', 0)
                 data['has_font_of_magic'] = (instance.character.level or 1) >= 2
-                data['has_metamagic'] = (instance.character.level or 1) >= 3
+                data['has_metamagic'] = (instance.character.level or 1) >= (2 if srd_5_2 else 3)
+                # The Metamagic options they picked, or None if they can use any
+                data['known_metamagic'] = next(
+                    (f.selection for f in char_features if f.name == 'Metamagic' and f.selection), None) if srd_5_2 else None
+                data['twinned_spells'] = TWINNED_SPELLS if srd_5_2 else None
                 if hasattr(instance.character, 'stats') and instance.character.stats:
                     data['created_spell_slots'] = instance.character.stats.created_spell_slots or {}
 

@@ -219,5 +219,9 @@ def curse_damage(caster, target, critical):
     parts = []
     for spell, damage_type in (('hex', 'necrotic'), ("hunter's mark", 'force')):
         if caster.has_buff(spell) and _is_quarry(caster, target, spell):
-            parts.append((calculate_damage('1d6', 0, critical)[0], damage_type, spell.title().replace("'S", "'s")))
+            # Foe Slayer (Ranger level 20)
+            character = caster.character
+            foe_slayer = (spell == "hunter's mark" and caster.uses_srd_5_2() and character.level >= 20
+                          and caster.is_ranger())
+            parts.append((calculate_damage('1d10' if foe_slayer else '1d6', 0, critical)[0], damage_type, spell.title().replace("'S", "'s")))
     return parts

@@ -421,6 +421,10 @@ def evaluate_attack_roll_conditions(attacker, target, is_melee=True):
             advantage = True
             reasons.append("Advantage from Guiding Bolt")
         target.save(update_fields=['feature_uses'])
+    if uses.pop('staggered', False):
+        advantage = True
+        reasons.append("Target staggered by Stunning Strike")
+        target.save(update_fields=['feature_uses'])
 
     # Target active buff: Blur (attacks against target have disadvantage)
     if hasattr(target, 'has_buff') and target.has_buff('blur'):

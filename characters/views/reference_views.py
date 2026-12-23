@@ -47,6 +47,7 @@ class CharacterClassViewSet(viewsets.ReadOnlyModelViewSet):
             AVAILABLE_SUBCLASSES_2024,
             SUBCLASS_DESCRIPTIONS
         )
+        from campaigns.srd_classes import subclass_description
         
         if ruleset == '2024':
             subclasses = AVAILABLE_SUBCLASSES_2024.get(character_class.name, [])
@@ -58,7 +59,9 @@ class CharacterClassViewSet(viewsets.ReadOnlyModelViewSet):
             data.append({
                 'name': sc_name,
                 'id': sc_name,
-                'description': SUBCLASS_DESCRIPTIONS.get(sc_name, f"A valid subclass for {character_class.name}")
+                'description': (
+                    subclass_description(sc_name, ruleset)
+                    or SUBCLASS_DESCRIPTIONS.get(sc_name, f"A valid subclass for {character_class.name}"))
             })
             
         return Response(data)

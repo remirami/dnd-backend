@@ -92,12 +92,12 @@ def has_eldritch_invocation(participant, invocation_name: str) -> bool:
 
     char = getattr(participant, 'character', None)
     if char and hasattr(char, 'features'):
-        if hasattr(char, '_prefetched_objects_cache') and 'features' in char._prefetched_objects_cache:
-            for f in char._prefetched_objects_cache['features']:
-                if clean in (f.name or '').strip().lower():
-                    return True
-        elif char.features.filter(name__icontains=clean).exists():
-            return True
+        for f in char.features.all():
+            name = (f.name or '').strip().lower()
+            if clean in name:
+                return True
+            if name == 'eldritch invocations' and clean in [str(chosen).lower() for chosen in f.selection or []]:
+                return True
 
     if hasattr(participant, 'resolve_enemy'):
         enemy = participant.resolve_enemy()
