@@ -400,15 +400,7 @@ def evaluate_attack_roll_conditions(attacker, target, is_melee=True):
     # Target active buff: Protection from Evil and Good
     # (Attacks against target by aberrations, celestials, elementals, fey, fiends, and undead have disadvantage)
     if hasattr(target, 'has_buff') and (target.has_buff('protection from evil and good') or target.has_buff('protection from undead')):
-        attacker_type = ''
-        if attacker.encounter_enemy and attacker.encounter_enemy.enemy:
-            attacker_type = (attacker.encounter_enemy.enemy.creature_type or '').lower()
-        elif attacker.participant_type == 'enemy' and attacker.name:
-            from bestiary.models import Enemy
-            enemy_obj = Enemy.objects.filter(name=attacker.name).first()
-            if enemy_obj and enemy_obj.creature_type:
-                attacker_type = enemy_obj.creature_type.lower()
-        
+        attacker_type = attacker.get_creature_type()
         protected_types = {'aberration', 'celestial', 'elemental', 'fey', 'fiend', 'undead'}
         if attacker_type in protected_types:
             disadvantage = True

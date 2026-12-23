@@ -188,8 +188,8 @@ def apply_mastery_on_hit(
         target_size = getattr(target, 'size', 'M')
         if hasattr(target, 'character') and target.character:
             target_size = target.character.size
-        elif hasattr(target, 'encounter_enemy') and target.encounter_enemy and target.encounter_enemy.enemy:
-            target_size = target.encounter_enemy.enemy.size
+        elif target.resolve_enemy():
+            target_size = target.resolve_enemy().size
 
         if target_size in ['T', 'S', 'M', 'L']:
             dx = (target.position_x or 0) - (attacker.position_x or 0)
@@ -242,7 +242,8 @@ def apply_mastery_on_hit(
                 mod_for_cleave = min(0, ability_mod)
                 c_dmg, _ = calculate_damage(getattr(weapon_obj, 'damage_dice', '1d12') if weapon_obj else '1d12', mod_for_cleave, False)
                 second_target.take_damage(c_dmg, damage_type=damage_type)
-                result['annotation'] = f"⚔️ Cleave: Struck {second_target.get_name()} for {c_dmg} {damage_type or ''} damage (rolled {c_total} vs AC {sec_ac})!"
+                c_dmg = second_target.last_damage_dealt
+                result['annotation'] = f"⚔️ Cleave: Struck {second_target.get_name()} for {c_dmg} {damage_type or ''} damage (rolled {c_total} vs AC {sec_ac})!{second_target.resistance_note()}"
                 cleave_act = CombatAction.objects.create(
                     combat_session=session,
                     actor=attacker,
@@ -286,7 +287,8 @@ def apply_mastery_on_miss(
 
     graze_damage = ability_mod
     _new_hp, concentration_broken = target.take_damage(graze_damage, damage_type=damage_type, is_critical=False)
-    annotation = f"🛡️ Graze: Missed, but dealt {graze_damage} {damage_type or ''} damage (Ability Mod)!"
+    graze_damage = target.last_damage_dealt
+    annotation = f"🛡️ Graze: Missed, but dealt {graze_damage} {damage_type or ''} damage (Ability Mod)!{target.resistance_note()}"
 
     return {
         'mastery': 'Graze',

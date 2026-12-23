@@ -210,8 +210,8 @@ def get_skill_modifier(participant, skill_name, default_ability):
                 return ability_mod + (prof_bonus * 2)
             return ability_mod + prof_bonus
         return ability_mod
-    elif participant.encounter_enemy and participant.encounter_enemy.enemy:
-        enemy = participant.encounter_enemy.enemy
+    elif participant.resolve_enemy():
+        enemy = participant.resolve_enemy()
         stats = getattr(enemy, 'stats', None)
         if stats:
             skill_val = getattr(stats, skill_name.lower(), None)

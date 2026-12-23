@@ -557,10 +557,11 @@ def command_summon_action(session, caster, summon: CombatParticipant, command_ty
                 dmg_val, _ = calculate_damage(damage_str, ability_mod, is_crit)
                 dmg_val = max(1, dmg_val)
                 target.take_damage(dmg_val, damage_type='force', is_critical=is_crit)
+                dmg_val = target.last_damage_dealt
                 desc = (
                     f"⚔️ {caster.get_name()}'s Spiritual Weapon strikes {target.get_name()}! "
                     f"(Attack: {d20}+{spell_atk_bonus} = {total_atk} vs AC {effective_ac}) - HIT! "
-                    f"Deals {dmg_val} force damage."
+                    f"Deals {dmg_val} force damage.{target.resistance_note()}"
                 )
             else:
                 dmg_val = 0
@@ -627,6 +628,8 @@ def command_summon_action(session, caster, summon: CombatParticipant, command_ty
             dmg_val, _ = calculate_damage(dice_part, flat_part, is_crit)
             dmg_val = max(1, dmg_val)
             target.take_damage(dmg_val, damage_type=dtype, is_critical=is_crit)
+            dmg_val = target.last_damage_dealt
+            resisted = target.resistance_note()
 
             effect_str = ""
             prone_dc = atk_data.get('prone_dc')
@@ -641,7 +644,7 @@ def command_summon_action(session, caster, summon: CombatParticipant, command_ty
             desc = (
                 f"⚔️ {summon.get_name()} attacks {target.get_name()} with {atk_data.get('name', 'Attack')}! "
                 f"(Attack: {d20}+{atk_bonus} = {total_atk} vs AC {effective_ac}) - HIT! "
-                f"Deals {dmg_val} {dtype} damage.{effect_str}"
+                f"Deals {dmg_val} {dtype} damage.{resisted}{effect_str}"
             )
         else:
             dmg_val = 0

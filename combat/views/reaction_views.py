@@ -203,9 +203,9 @@ class CombatReactionMixin:
                     use_ability = 'STR'
             else:
                 attack_name = attack_name or 'Opportunity Attack'
-        elif attacker.encounter_enemy:
+        elif attacker.resolve_enemy():
             # Try to find enemy attack
-            enemy = attacker.encounter_enemy.enemy
+            enemy = attacker.resolve_enemy()
             attacks = enemy.attacks.all()
             if attacks.exists():
                 enemy_attack = attacks.first()
@@ -247,7 +247,9 @@ class CombatReactionMixin:
             damage_amount, damage_breakdown = calculate_damage(
                 damage_string, damage_modifier, critical
             )
-            _new_hp, _concentration_broken = target.take_damage(damage_amount)
+            _new_hp, _concentration_broken = target.take_damage(
+                damage_amount, damage_type=equipped_weapon.damage_type if equipped_weapon else None)
+            damage_amount = target.last_damage_dealt
         
         # Mark reaction as used
         attacker.reaction_used = True
@@ -270,7 +272,7 @@ class CombatReactionMixin:
             is_reaction=True,
             round_number=session.current_round,
             turn_number=session.current_turn_index,
-            description=f"{attacker.get_name()} makes an opportunity attack"
+            description=f"{attacker.get_name()} makes an opportunity attack{target.resistance_note() if hit else ''}"
         )
         
         return Response({
@@ -397,7 +399,8 @@ class CombatReactionMixin:
                 if hit:
                     dmg_str = eq_w.damage_dice if eq_w else "1d8"
                     dmg_dealt, _ = calculate_damage(dmg_str, atk_mod, critical=(raw_d20 == 20))
-                    target.take_damage(dmg_dealt)
+                    target.take_damage(dmg_dealt, damage_type=eq_w.damage_type if eq_w else None)
+                    dmg_dealt = target.last_damage_dealt
                 description = f"🛡️ Sentinel Reaction! {participant.get_name()} lashes out at {target.get_name()} for attacking an ally: rolled {tot_atk} vs AC {tgt_ac} ({'HIT for ' + str(dmg_dealt) + ' dmg' if hit else 'MISSED'})."
             else:
                 description = f"{participant.get_name()} prepares a Sentinel reaction."
