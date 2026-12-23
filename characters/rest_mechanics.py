@@ -21,6 +21,8 @@ import random
 from typing import Dict, List, Tuple, Any, Optional
 from django.db import transaction
 
+from combat.class_resources import channel_divinity_uses, is_srd_5_2, rage_uses, restore_after_rest
+
 
 # Standard Hit Dice mapping by class name
 CLASS_HIT_DICE = {
@@ -128,16 +130,7 @@ def calculate_channel_divinity_max(character) -> int:
     if not paladin_lvl and character.character_class and character.character_class.name.lower() == 'paladin':
         paladin_lvl = character.level
 
-    if cleric_lvl >= 18:
-        return 3
-    elif cleric_lvl >= 6:
-        return 2
-    elif cleric_lvl >= 2:
-        return 1
-    elif paladin_lvl >= 3:
-        return 1
-
-    return 0
+    return channel_divinity_uses(cleric_lvl, paladin_lvl, is_srd_5_2(character))
 
 
 def calculate_lay_on_hands_max(character) -> int:
@@ -156,19 +149,7 @@ def calculate_rage_max(character) -> int:
     if not barb_lvl and character.character_class and character.character_class.name.lower() == 'barbarian':
         barb_lvl = character.level
 
-    if barb_lvl >= 20:
-        return 999  # Unlimited
-    elif barb_lvl >= 17:
-        return 6
-    elif barb_lvl >= 12:
-        return 5
-    elif barb_lvl >= 6:
-        return 4
-    elif barb_lvl >= 3:
-        return 3
-    elif barb_lvl >= 1:
-        return 2
-    return 0
+    return rage_uses(barb_lvl, is_srd_5_2(character))
 
 
 def sync_participant_after_rest(character, is_long_rest: bool = False):
@@ -185,38 +166,21 @@ def sync_participant_after_rest(character, is_long_rest: bool = False):
         if not isinstance(p.feature_uses, dict):
             p.feature_uses = {}
 
-        # Reset short-rest combat tags
-        p.feature_uses['action_surge_used'] = False
-        p.feature_uses['second_wind_used'] = False
-        p.feature_uses['wild_shaped'] = False
-        p.feature_uses['wild_shape_uses'] = 2
         p.feature_uses['gwm_bonus_attack_available'] = False
+        if p.feature_uses.get('wild_shaped'):
+            p.armor_class = p.feature_uses.get('pre_wild_shape_ac', p.armor_class)
+            p.max_hp = p.feature_uses.get('pre_wild_shape_max_hp', p.max_hp)
+            p.feature_uses['wild_shaped'] = False
+        restore_after_rest(p, is_long_rest)
         p.action_used = False
         p.bonus_action_used = False
         p.reaction_used = False
 
-        cd_max = calculate_channel_divinity_max(character)
-        if cd_max > 0:
-            p.feature_uses['channel_divinity_uses_remaining'] = cd_max
-
-        monk_lvl = character.level if character.character_class and character.character_class.name.lower() == 'monk' else 0
-        if monk_lvl > 0:
-            p.feature_uses['ki_pool_remaining'] = monk_lvl
-
         if is_long_rest:
             p.death_save_successes = 0
             p.death_save_failures = 0
-            p.feature_uses['arcane_recovery_used'] = False
-            p.feature_uses['indomitable_used'] = False
             if hasattr(p, 'set_exhaustion_level'):
                 p.set_exhaustion_level(getattr(character.stats, 'exhaustion_level', 0) or 0)
-            loh_max = calculate_lay_on_hands_max(character)
-            if loh_max > 0:
-                p.feature_uses['lay_on_hands_pool'] = loh_max
-            rage_max = calculate_rage_max(character)
-            if rage_max > 0:
-                p.feature_uses['rages_remaining'] = rage_max
-                p.feature_uses['rage_active'] = False
 
         p.save()
 
@@ -322,9 +286,12 @@ def execute_short_rest(
     is_2024 = getattr(character, 'ruleset_version', '') == '2024'
     if c_name == 'sorcerer' and getattr(stats, 'sorcery_points_used', 0) > 0:
         if is_2024 and total_level >= 5:
-            restore_amount = min(stats.sorcery_points_used, max(1, total_level // 5))
-            stats.sorcery_points_used = max(0, stats.sorcery_points_used - restore_amount)
-            features_recovered.append(f"Sorcerous Restoration (+{restore_amount} Sorcery points)")
+            # Half the Sorcerer level, once per long rest
+            if not stats.sorcerous_restoration_used:
+                restore_amount = min(stats.sorcery_points_used, total_level // 2)
+                stats.sorcery_points_used -= restore_amount
+                stats.sorcerous_restoration_used = True
+                features_recovered.append(f"Sorcerous Restoration (+{restore_amount} Sorcery points)")
         elif total_level >= 20:
             restore_amount = min(stats.sorcery_points_used, 4)
             stats.sorcery_points_used = max(0, stats.sorcery_points_used - restore_amount)
@@ -332,13 +299,16 @@ def execute_short_rest(
 
     # 5. Reset Class Features
     if c_name == 'fighter' or (hasattr(character, 'features') and character.features.filter(name__icontains='Action Surge').exists()):
-        features_recovered.append("Action Surge & Second Wind restored")
+        features_recovered.append("Action Surge & one Second Wind restored" if is_2024 else "Action Surge & Second Wind restored")
 
     if c_name == 'druid' or (hasattr(character, 'features') and character.features.filter(name__icontains='Wild Shape').exists()):
-        features_recovered.append("Wild Shape uses restored")
+        features_recovered.append("One Wild Shape use restored" if is_2024 else "Wild Shape uses restored")
 
     if calculate_channel_divinity_max(character) > 0:
-        features_recovered.append("Channel Divinity uses restored")
+        features_recovered.append("One Channel Divinity use restored" if is_2024 else "Channel Divinity uses restored")
+
+    if is_2024 and calculate_rage_max(character) > 0:
+        features_recovered.append("One Rage restored")
 
     if c_name == 'bard' and total_level >= 5:
         features_recovered.append("Bardic Inspiration uses restored (Font of Inspiration)")
@@ -400,7 +370,8 @@ def execute_long_rest(character, sync_combat: bool = True) -> Dict[str, Any]:
     stats.temp_hp = 0
 
     # 2. Hit Dice Recovery (Half total, min 1)
-    recover_hd = max(1, total_level // 2)
+    # The SRD 5.2 gives all of them back
+    recover_hd = total_level if is_srd_5_2(character) else max(1, total_level // 2)
     old_used = stats.hit_dice_used
     stats.hit_dice_used = max(0, stats.hit_dice_used - recover_hd)
     actual_hd_recovered = old_used - stats.hit_dice_used
@@ -424,6 +395,7 @@ def execute_long_rest(character, sync_combat: bool = True) -> Dict[str, Any]:
     # 4. Reset Class Resources
     stats.ki_points_used = 0
     stats.sorcery_points_used = 0
+    stats.sorcerous_restoration_used = False
 
     # 5. Clear Exhaustion by 1 level if present (2024 SRD 5.2 Rules)
     old_exhaustion = getattr(stats, 'exhaustion_level', 0) or 0

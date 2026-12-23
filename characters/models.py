@@ -293,6 +293,7 @@ class CharacterStats(models.Model):
     hit_dice_used = models.IntegerField(default=0, help_text="Number of hit dice spent")
     ki_points_used = models.IntegerField(default=0, help_text="Number of Ki points spent")
     sorcery_points_used = models.IntegerField(default=0, help_text="Number of Sorcery points spent")
+    sorcerous_restoration_used = models.BooleanField(default=False, help_text="Sorcerous Restoration (SRD 5.2) used since the last long rest")
     created_spell_slots = models.JSONField(default=dict, blank=True, help_text="Bonus spell slots created via Font of Magic")
     temp_hp = models.IntegerField(default=0, help_text="Temporary Hit Points")
     exhaustion_level = models.IntegerField(
@@ -326,7 +327,7 @@ class CharacterStats(models.Model):
         if not self.character:
             return 0
         class_name = getattr(self.character.character_class, 'name', '').lower()
-        if class_name == 'monk' or self.character.features.filter(models.Q(name__iexact='ki') | models.Q(name__icontains='martial arts')).exists():
+        if class_name == 'monk' or self.character.features.filter(models.Q(name__in=['Ki', "Monk's Focus"]) | models.Q(name__icontains='martial arts')).exists():
             return self.character.level if self.character.level >= 2 else 0
         return 0
 
@@ -383,14 +384,8 @@ class CharacterStats(models.Model):
             return None
         class_name = getattr(self.character.character_class, 'name', '').lower()
         if class_name == 'monk' or self.character.features.filter(name__icontains='martial arts').exists():
-            lvl = self.character.level or 1
-            if lvl >= 17:
-                return '1d10'
-            elif lvl >= 11:
-                return '1d8'
-            elif lvl >= 5:
-                return '1d6'
-            return '1d4'
+            from combat.class_resources import is_srd_5_2, martial_arts_die
+            return martial_arts_die(self.character.level or 1, is_srd_5_2(self.character))
         return None
 
     def get_ability_score_modifiers(self):
@@ -796,14 +791,14 @@ class Feat(models.Model):
         
         stats = character.stats
         
-        # Check level requirement
-        if character.level < self.minimum_level:
+        # Check level requirement: Epic Boons need level 19 (SRD 5.2) or 20 (2014 rules)
+        if getattr(self, 'category', 'other') == 'epic_boon' or (self.name and self.name.startswith('Boon of')):
+            from campaigns.srd_classes import boon_level
+            required = boon_level(character.ruleset_version)
+            if character.level < required:
+                return False, f"Requires level {required} (Epic Boon)"
+        elif character.level < self.minimum_level:
             return False, f"Requires level {self.minimum_level}"
-
-        # Epic Boons are strictly restricted to 20th-level characters
-        if self.category == 'epic_boon' or (self.name and self.name.startswith('Boon of')):
-            if character.level < 20:
-                return False, "Requires level 20 (Epic Boon)"
 
         # Check if already acquired (unless repeatable like Skilled)
         from campaigns.feat_data import get_feat_config

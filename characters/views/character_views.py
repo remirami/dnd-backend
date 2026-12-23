@@ -336,6 +336,7 @@ class CharacterViewSet(viewsets.ModelViewSet):
         import random
 
         from campaigns.class_features_data import get_class_features, get_subclass_features
+        from campaigns.srd_classes import asi_levels, grant_feature, subclass_level
         from campaigns.utils import calculate_spell_attack_bonus, calculate_spell_save_dc, get_spellcasting_ability
         
         def dlog(msg):
@@ -536,17 +537,7 @@ class CharacterViewSet(viewsets.ModelViewSet):
             features_gained = []
             class_features = get_class_features(target_class.name, new_class_level, ruleset=character.ruleset_version)
             for feature_data in class_features:
-                CharacterFeature.objects.get_or_create(
-                    character=character,
-                    name=feature_data['name'],
-                    defaults={
-                        'feature_type': 'class',
-                        'description': feature_data['description'],
-                        'source': f"{target_class.get_name_display()} Level {new_class_level}",
-                        'options': feature_data.get('options', []),
-                        'choice_limit': feature_data.get('choice_limit', 1)
-                    }
-                )
+                grant_feature(character, feature_data, f"{target_class.get_name_display()} Level {new_class_level}")
                 features_gained.append({
                     'level': new_class_level,
                     'name': feature_data['name'],
@@ -557,17 +548,7 @@ class CharacterViewSet(viewsets.ModelViewSet):
             if class_level.subclass:
                 subclass_features = get_subclass_features(class_level.subclass, new_class_level, ruleset=character.ruleset_version)
                 for feature_data in subclass_features:
-                    CharacterFeature.objects.get_or_create(
-                        character=character,
-                        name=feature_data['name'],
-                        defaults={
-                            'feature_type': 'class',
-                            'description': feature_data['description'],
-                            'source': f"{class_level.subclass} Level {new_class_level}",
-                            'options': feature_data.get('options', []),
-                            'choice_limit': feature_data.get('choice_limit', 1)
-                        }
-                    )
+                    grant_feature(character, feature_data, f"{class_level.subclass} Level {new_class_level}")
                     features_gained.append({
                         'level': new_class_level,
                         'name': feature_data['name'],
@@ -575,48 +556,15 @@ class CharacterViewSet(viewsets.ModelViewSet):
                     })
             
             # Handle Ability Score Improvements (ASI) / Epic Boons based on CLASS level
-            asi_levels = [4, 8, 12, 16, 19, 20]
-            # Fighter gets extra ASIs at 6 and 14
-            if target_class.name.lower() == 'fighter':
-                asi_levels.extend([6, 14])
-            # Rogue gets extra ASI at 10
-            elif target_class.name.lower() == 'rogue':
-                asi_levels.append(10)
-                
-            if new_class_level in asi_levels:
+            gains_asi = new_class_level in asi_levels(target_class.name, character.ruleset_version)
+            if gains_asi:
                 character.pending_asi_levels.append(new_class_level)
-            elif total_level == 20 and 20 not in character.pending_asi_levels:
+            elif (total_level == 20 and character.ruleset_version != '2024'
+                    and 20 not in character.pending_asi_levels):
                 character.pending_asi_levels.append(20)
             
             # Check if subclass selection is needed or provided
-            subclass_levels_2014 = {
-                'Cleric': 1,
-                'Druid': 2,
-                'Wizard': 2,
-                'Sorcerer': 1,
-                'Warlock': 1,
-                'Fighter': 3,
-                'Barbarian': 3,
-                'Bard': 3,
-                'Ranger': 3,
-                'Rogue': 3,
-                'Monk': 3,
-                'Paladin': 3,
-                'Artificer': 3,
-                'Blood Hunter': 3,
-                'Paladin (UA)': 3,
-                'Ranger (UA)': 3
-            }
-            c_name = target_class.name
-            
-            if character.ruleset_version == '2024':
-                 trigger_level = 3
-            else:
-                trigger_level = subclass_levels_2014.get(c_name, 3)
-                # Handle casing fallback
-                if c_name not in subclass_levels_2014 and c_name.title() in subclass_levels_2014:
-                    trigger_level = subclass_levels_2014[c_name.title()]
-                
+            trigger_level = subclass_level(target_class.name, character.ruleset_version)
             subclass_param = request.data.get('subclass')
             if subclass_param:
                 class_level.subclass = subclass_param
@@ -625,17 +573,7 @@ class CharacterViewSet(viewsets.ModelViewSet):
                 character.pending_subclass_selection = False
                 subclass_features = get_subclass_features(subclass_param, new_class_level, ruleset=character.ruleset_version)
                 for feature_data in subclass_features:
-                    CharacterFeature.objects.get_or_create(
-                        character=character,
-                        name=feature_data['name'],
-                        defaults={
-                            'feature_type': 'class',
-                            'description': feature_data['description'],
-                            'source': f"{subclass_param} Level {new_class_level}",
-                            'options': feature_data.get('options', []),
-                            'choice_limit': feature_data.get('choice_limit', 1)
-                        }
-                    )
+                    grant_feature(character, feature_data, f"{subclass_param} Level {new_class_level}")
                     features_gained.append({
                         'level': new_class_level,
                         'name': feature_data['name'],
@@ -677,7 +615,7 @@ class CharacterViewSet(viewsets.ModelViewSet):
                 "hp_con_mod": con_mod if hasattr(character, 'stats') else None,
                 "hp_die_size": die_size if hasattr(character, 'stats') else None,
                 "spell_slots": new_slots,
-                "pending_asi": new_class_level in asi_levels,
+                "pending_asi": gains_asi,
                 "pending_subclass": character.pending_subclass_selection,
                 "pending_asi_levels": character.pending_asi_levels
             })
@@ -751,54 +689,26 @@ class CharacterViewSet(viewsets.ModelViewSet):
         # Update character level
         character.level = new_level
         
-        # Handle Ability Score Improvements (ASI) / Epic Boons at levels 4, 8, 12, 16, 19, 20
-        asi_levels = [4, 8, 12, 16, 19, 20]
-        if new_level in asi_levels and new_level not in character.pending_asi_levels:
+        # Handle Ability Score Improvements (ASI) / Epic Boons
+        gains_asi = new_level in asi_levels(primary_class.name, character.ruleset_version)
+        if gains_asi and new_level not in character.pending_asi_levels:
             character.pending_asi_levels.append(new_level)
         
         # Check if subclass selection is needed
-        subclass_levels_2014 = {
-            'Cleric': 1,
-            'Druid': 2,
-            'Wizard': 2,
-            'Sorcerer': 1,
-            'Warlock': 1,
-        }
-        
-        default_subclass_level = 3
-        # Ensure we check against the actual class name casing or fallback to title case
-        class_name = primary_class.name
-        
-        if character.ruleset_version == '2024':
-            # In 2024 rules, all standard classes choose subclass at Level 3
-            subclass_level = 3
-        else:
-            subclass_level = subclass_levels_2014.get(class_name, default_subclass_level)
-            if class_name not in subclass_levels_2014 and class_name.title() in subclass_levels_2014:
-                 subclass_level = subclass_levels_2014[class_name.title()]
-        
         subclass_param = request.data.get('subclass')
         if subclass_param:
             character.subclass = subclass_param
             character.pending_subclass_selection = False
             class_level.subclass = subclass_param
             class_level.save()
-        elif new_level >= subclass_level and not character.subclass:
+        elif new_level >= subclass_level(primary_class.name, character.ruleset_version) and not character.subclass:
             character.pending_subclass_selection = True
         
         # Apply class features
         features_gained = []
         class_features = get_class_features(primary_class.name, new_level, ruleset=character.ruleset_version)
         for feature_data in class_features:
-            CharacterFeature.objects.get_or_create(
-                character=character,
-                name=feature_data['name'],
-                defaults={
-                    'feature_type': 'class',
-                    'description': feature_data['description'],
-                    'source': f"{primary_class.get_name_display()} Level {new_level}"
-                }
-            )
+            grant_feature(character, feature_data, f"{primary_class.get_name_display()} Level {new_level}")
             features_gained.append({
                 'level': new_level,
                 'name': feature_data['name'],
@@ -809,15 +719,7 @@ class CharacterViewSet(viewsets.ModelViewSet):
         if character.subclass:
             subclass_features = get_subclass_features(character.subclass, new_level, ruleset=character.ruleset_version)
             for feature_data in subclass_features:
-                CharacterFeature.objects.get_or_create(
-                    character=character,
-                    name=feature_data['name'],
-                    defaults={
-                        'feature_type': 'class',
-                        'description': feature_data['description'],
-                        'source': f"{character.subclass} Level {new_level}"
-                    }
-                )
+                grant_feature(character, feature_data, f"{character.subclass} Level {new_level}")
                 features_gained.append({
                     'level': new_level,
                     'name': feature_data['name'],
@@ -857,7 +759,7 @@ class CharacterViewSet(viewsets.ModelViewSet):
             "hp_con_mod": con_mod,
             "hp_die_size": die_size,
             "spell_slots": new_slots if hasattr(character, 'stats') else None,
-            "pending_asi": new_level in asi_levels,
+            "pending_asi": gains_asi,
             "pending_subclass": character.pending_subclass_selection,
             "pending_asi_levels": character.pending_asi_levels
         })
@@ -1110,6 +1012,7 @@ class CharacterViewSet(viewsets.ModelViewSet):
     def eligible_subclasses(self, request, pk=None):
         """Get list of eligible subclasses for the character (handling multiclassing)"""
         character = self.get_object()
+        from campaigns.srd_classes import subclass_description, subclass_level
         from campaigns.class_features_data import (
             AVAILABLE_SUBCLASSES_2014,
             AVAILABLE_SUBCLASSES_2024,
@@ -1125,26 +1028,6 @@ class CharacterViewSet(viewsets.ModelViewSet):
             AVAILABLE_SUBCLASSES = AVAILABLE_SUBCLASSES_2014
             features_source = SUBCLASS_FEATURES_2014
         
-        # Subclass selection levels
-        subclass_levels = {
-            'Cleric': 1,
-            'Druid': 2,
-            'Wizard': 2,
-            'Sorcerer': 1,
-            'Warlock': 1,
-            'Fighter': 3,
-            'Barbarian': 3,
-            'Bard': 3,
-            'Ranger': 3,
-            'Rogue': 3,
-            'Monk': 3,
-            'Paladin': 3,
-            'Artificer': 3, # Added Artificer
-            'Blood Hunter': 3, # Added Blood Hunter
-            'Paladin (UA)': 3, # Added Paladin (UA)
-            'Ranger (UA)': 3, # Added Ranger (UA)
-        }
-        
         # Find which class needs a subclass
         query_class = request.query_params.get('class_name')
         if query_class:
@@ -1154,16 +1037,7 @@ class CharacterViewSet(viewsets.ModelViewSet):
             # Check all class levels
             for class_level in character.class_levels.all():
                 c_name = class_level.character_class.name
-                # Handle casing
-                level_trigger = subclass_levels.get(c_name, 3)
-                # Try title case if not found
-                if c_name not in subclass_levels:
-                    c_title = c_name.title()
-                    if c_title in subclass_levels:
-                        level_trigger = subclass_levels[c_title]
-                        c_name = c_title # Use title case for lookup
-
-                if class_level.level >= level_trigger and not class_level.subclass:
+                if class_level.level >= subclass_level(c_name, character.ruleset_version) and not class_level.subclass:
                     target_class_name = c_name
                     break
             
@@ -1198,7 +1072,8 @@ class CharacterViewSet(viewsets.ModelViewSet):
 
         options = []
         for sub_name in AVAILABLE_SUBCLASSES[lookup_name]:
-            description = SUBCLASS_DESCRIPTIONS.get(sub_name)
+            description = (subclass_description(sub_name, character.ruleset_version)
+                           or SUBCLASS_DESCRIPTIONS.get(sub_name))
             if not description and sub_name in features_source:
                 # Try to get a description from the first feature at the earliest level
                 levels = sorted(features_source[sub_name].keys())
@@ -1284,13 +1159,15 @@ class CharacterViewSet(viewsets.ModelViewSet):
             
             selector_name = selector_feature_map.get(character.character_class.name.title())
             if selector_name:
-                feature = CharacterFeature.objects.filter(character=character, name=selector_name).first()
+                selector_names = [selector_name, f'{character.character_class.name.title()} Subclass']
+                feature = character.features.filter(name__in=selector_names).first()
                 if feature:
                     feature.selection = [subclass_name]
                     feature.save()
             
             # Apply subclass features immediately
             from campaigns.class_features_data import get_all_subclass_features_up_to_level
+            from campaigns.srd_classes import grant_feature
             features_by_level = get_all_subclass_features_up_to_level(
                 subclass_name, 
                 character.level, 
@@ -1299,17 +1176,7 @@ class CharacterViewSet(viewsets.ModelViewSet):
             
             for level, features in features_by_level.items():
                 for feature_data in features:
-                    CharacterFeature.objects.get_or_create(
-                        character=character,
-                        name=feature_data['name'],
-                        defaults={
-                            'feature_type': 'class',
-                            'description': feature_data['description'],
-                            'source': f"{subclass_name} Level {level}",
-                            'options': feature_data.get('options', []),
-                            'choice_limit': feature_data.get('choice_limit', 1)
-                        }
-                    )
+                    grant_feature(character, feature_data, f"{subclass_name} Level {level}")
             # Recalculate derived stats like Armor Class
             from ..inventory_management import recalculate_armor_class
             recalculate_armor_class(character)

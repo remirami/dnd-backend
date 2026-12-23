@@ -12,6 +12,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from bestiary.models import Condition
+from combat.class_resources import by_level
 from combat.condition_effects import auto_apply_condition_from_spell
 from combat.environmental_effects import (
     calculate_cover_ac_bonus,
@@ -43,6 +44,7 @@ from combat.spell_attacks import (
     shield_deflects,
     split_attacks,
 )
+from combat.turn_effects import until_next_turn
 from combat.utils import calculate_attack_roll, calculate_damage, calculate_saving_throw, check_hit, roll_d20
 
 logger = logging.getLogger('combat')
@@ -50,6 +52,11 @@ logger = logging.getLogger('combat')
 
 # Where a caster keeps the creature that it marked or cursed
 QUARRY_KEYS = {"hunter's mark": 'hunters_mark_target_id', 'hex': 'hex_target_id'}
+
+
+def _spends_focus(request):
+    """Whether a monk wants the version of a feature that costs a Focus Point (the default)"""
+    return str(request.data.get('use_focus', True)).lower() not in ('false', '0')
 
 
 def _is_quarry(attacker, target, spell):
@@ -1556,6 +1563,11 @@ class CombatActionMixin:
         # Auto-target self for Self-range spells or self-buffs if no target is specified
         # Metamagic: Twinned Spell adds second target
         if metamagic == 'twinned' and twinned_target_id:
+            from combat.sorcery import TWINNED_SPELLS
+            if caster.uses_srd_5_2() and spell_name.strip().lower() not in TWINNED_SPELLS:
+                return Response(
+                    {"error": f"Twinned Spell only works on spells that target more creatures with a higher-level slot, and {spell_name} doesn't."},
+                    status=status.HTTP_400_BAD_REQUEST)
             if not any(t.id == twinned_target_id for t in targets):
                 t_twin = session.participants.filter(pk=twinned_target_id, is_active=True, current_hp__gt=0).first()
                 if t_twin:
@@ -3431,7 +3443,9 @@ class CombatActionMixin:
         elif 'second wind' in clean_name:
             if actor.bonus_action_used:
                 return Response({"error": f"{actor.get_name()} has already used their bonus action this turn."}, status=status.HTTP_400_BAD_REQUEST)
-            if actor.feature_uses.get('second_wind_used', False):
+            remaining_sw = actor.get_second_wind_uses_remaining() if actor.is_fighter() else int(
+                not actor.feature_uses.get('second_wind_used', False))
+            if remaining_sw <= 0:
                 return Response({"error": "Second Wind has already been used (regains after short/long rest)."}, status=status.HTTP_400_BAD_REQUEST)
             
             fighter_level = actor.character.level or 1
@@ -3441,7 +3455,8 @@ class CombatActionMixin:
             actual_healed = actor.current_hp - old_hp
             
             actor.bonus_action_used = True
-            actor.feature_uses['second_wind_used'] = True
+            actor.feature_uses['second_wind_uses_remaining'] = remaining_sw - 1
+            actor.feature_uses['second_wind_used'] = remaining_sw <= 1
             actor.save(update_fields=['bonus_action_used', 'feature_uses'])
             
             desc = f"{actor.get_name()} draws upon Second Wind, recovering {heal_amount} HP."
@@ -3684,17 +3699,12 @@ class CombatActionMixin:
                 else:
                     undead_in_range.append(e)
             
-            destroy_threshold = None
-            if char_lvl >= 17:
-                destroy_threshold = 4.0
-            elif char_lvl >= 14:
-                destroy_threshold = 3.0
-            elif char_lvl >= 11:
-                destroy_threshold = 2.0
-            elif char_lvl >= 8:
-                destroy_threshold = 1.0
-            elif char_lvl >= 5:
-                destroy_threshold = 0.5
+            srd_5_2 = actor.uses_srd_5_2()
+            # Destroy Undead was replaced by Sear Undead in the SRD 5.2
+            destroy_threshold = by_level(char_lvl, {5: 0.5, 8: 1.0, 11: 2.0, 14: 3.0, 17: 4.0}) if not srd_5_2 else 0
+            sear_damage = 0
+            if srd_5_2 and char_lvl >= 5:
+                sear_damage = sum(random.randint(1, 8) for _ in range(max(1, actor.get_ability_modifier('WIS'))))
             
             results = []
             turned_count = 0
@@ -3703,13 +3713,20 @@ class CombatActionMixin:
             frightened_cond, _ = Condition.objects.get_or_create(name='frightened')
             
             for u in undead_in_range:
-                wis_mod = u.get_ability_modifier('WIS')
+                wis_mod = u.get_save_modifier('WIS')
                 r, _ = roll_d20()
                 save_total = r + wis_mod
                 cr_val = u.get_challenge_rating_value()
                 
                 if save_total < spell_dc:
-                    if destroy_threshold is not None and cr_val <= destroy_threshold:
+                    if sear_damage:
+                        u.take_damage(sear_damage, damage_type='radiant')
+                        u.refresh_from_db()
+                        if u.current_hp <= 0:
+                            destroyed_count += 1
+                            results.append(f"💀 {u.get_name()} failed save ({r}+{wis_mod}={save_total} vs DC {spell_dc}) and is destroyed by Sear Undead ({sear_damage} radiant damage)!")
+                            continue
+                    if destroy_threshold and cr_val <= destroy_threshold:
                         u.current_hp = 0
                         u.is_active = False
                         u.save(update_fields=['current_hp', 'is_active'])
@@ -3721,9 +3738,13 @@ class CombatActionMixin:
                             u.feature_uses = {}
                         u.feature_uses['is_turned'] = True
                         u.feature_uses['turned_by'] = actor.id
+                        if srd_5_2 and not u.conditions.filter(name__iexact='incapacitated').exists():
+                            incapacitated, _ = Condition.objects.get_or_create(name='incapacitated')
+                            u.feature_uses['turned_incapacitated'] = bool(u.apply_condition(incapacitated))
                         u.save(update_fields=['feature_uses'])
                         turned_count += 1
-                        results.append(f"⚡ {u.get_name()} failed save ({r}+{wis_mod}={save_total} vs DC {spell_dc}) and is TURNED (" + ("Frightened for 1 min or until damaged" if frightened else "but immune to Frightened") + ")!")
+                        results.append(f"⚡ {u.get_name()} failed save ({r}+{wis_mod}={save_total} vs DC {spell_dc}) and is TURNED (" + ("Frightened for 1 min or until damaged" if frightened else "but immune to Frightened") + ")!"
+                                       + (f" Sear Undead: {sear_damage} radiant damage." if sear_damage else ""))
                 else:
                     saved_count += 1
                     results.append(f"🛡️ {u.get_name()} succeeded save ({r}+{wis_mod}={save_total} vs DC {spell_dc}) and resists.")
@@ -3813,6 +3834,8 @@ class CombatActionMixin:
             })
 
         elif 'sacred weapon' in clean_name:
+            # In the SRD 5.2 it's part of the Attack action, and doesn't use it up
+            free = actor.uses_srd_5_2()
             if actor.action_used or actor.attacks_remaining <= 0:
                 return Response({"error": f"{actor.get_name()} has already used their action this turn."}, status=status.HTTP_400_BAD_REQUEST)
             
@@ -3824,8 +3847,9 @@ class CombatActionMixin:
             actor.feature_uses['sacred_weapon_active'] = True
             actor.feature_uses['sacred_weapon_bonus'] = cha_mod
             actor.feature_uses['channel_divinity_uses_remaining'] = remaining_cd - 1
-            actor.action_used = True
-            actor.attacks_remaining = 0
+            if not free:
+                actor.action_used = True
+                actor.attacks_remaining = 0
             actor.save(update_fields=['feature_uses', 'action_used', 'attacks_remaining'])
             
             desc = f"⚔️ {actor.get_name()} imbues their weapon with holy light using Sacred Weapon! Gained +{cha_mod} to attack rolls for 1 minute."
@@ -3850,6 +3874,8 @@ class CombatActionMixin:
 
         elif 'turn the unholy' in clean_name:
             char_lvl = (actor.character.level or 1) if actor.character else 1
+            if actor.uses_srd_5_2() and not actor._has_character_feature('turn the unholy'):
+                return Response({"error": "Turn the Unholy isn't part of the SRD 5.2 rules."}, status=status.HTTP_400_BAD_REQUEST)
             if actor.action_used or actor.attacks_remaining <= 0:
                 return Response({"error": f"{actor.get_name()} has already used their action this turn."}, status=status.HTTP_400_BAD_REQUEST)
             
@@ -3977,17 +4003,19 @@ class CombatActionMixin:
             if actor.bonus_action_used:
                 return Response({"error": f"{actor.get_name()} has already used their bonus action this turn."}, status=status.HTTP_400_BAD_REQUEST)
             ki = actor.get_ki_pool_remaining()
+            ki_name = 'Focus Point' if actor.uses_srd_5_2() else 'Ki point'
             if ki < 1:
-                return Response({"error": "Not enough Ki points (requires 1 Ki)."}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": f"Not enough {ki_name}s (requires 1)."}, status=status.HTTP_400_BAD_REQUEST)
             
             actor.feature_uses['ki_pool_remaining'] = ki - 1
             actor.bonus_action_used = True
-            actor.attacks_remaining += 2
+            strikes = 3 if actor.uses_srd_5_2() and actor.character.level >= 10 else 2
+            actor.attacks_remaining += strikes
             if hasattr(actor, 'is_open_hand_monk') and actor.is_open_hand_monk():
-                actor.feature_uses['open_hand_flurry_attacks_remaining'] = 2
+                actor.feature_uses['open_hand_flurry_attacks_remaining'] = strikes
             actor.save(update_fields=['feature_uses', 'bonus_action_used', 'attacks_remaining'])
             
-            desc = f"🥋 {actor.get_name()} spends 1 Ki point to unleash a Flurry of Blows! Gained 2 bonus unarmed strikes this turn."
+            desc = f"🥋 {actor.get_name()} spends 1 {ki_name} to unleash a Flurry of Blows! Gained {strikes} bonus unarmed strikes this turn."
             combat_action = CombatAction.objects.create(
                 combat_session=session,
                 actor=actor,
@@ -4035,15 +4063,34 @@ class CombatActionMixin:
             if actor.bonus_action_used:
                 return Response({"error": f"{actor.get_name()} has already used their bonus action this turn."}, status=status.HTTP_400_BAD_REQUEST)
             ki = actor.get_ki_pool_remaining()
-            if ki < 1:
-                return Response({"error": "Not enough Ki points (requires 1 Ki)."}, status=status.HTTP_400_BAD_REQUEST)
+            ki_name = 'Focus Point' if actor.uses_srd_5_2() else 'Ki point'
+            # SRD 5.2: Disengage for free, or spend a Focus Point to Dodge as well
+            srd_5_2 = actor.uses_srd_5_2()
+            use_focus = not srd_5_2 or (ki >= 1 and _spends_focus(request))
+            if use_focus and ki < 1:
+                return Response({"error": f"Not enough {ki_name}s (requires 1)."}, status=status.HTTP_400_BAD_REQUEST)
             
-            actor.feature_uses['ki_pool_remaining'] = ki - 1
-            actor.feature_uses['dodge_active'] = True
+            actor.feature_uses['ki_pool_remaining'] = ki - 1 if use_focus else ki
+            if use_focus:
+                actor.feature_uses['dodge_active'] = True
             actor.bonus_action_used = True
+            shield = 0
+            if srd_5_2:
+                actor.feature_uses['disengaged'] = True
+                if use_focus and actor.character.level >= 10:  # Heightened Focus
+                    sides = int(actor.get_martial_arts_die().split('d')[1])
+                    shield = random.randint(1, sides) + random.randint(1, sides)
+                    actor.temporary_hp = max(actor.temporary_hp or 0, shield)
             actor.save(update_fields=['feature_uses', 'bonus_action_used'])
             
-            desc = f"🥋 {actor.get_name()} spends 1 Ki point for Patient Defense, taking the Dodge action as a bonus action! Attacks against them have disadvantage."
+            if not srd_5_2:
+                desc = f"🥋 {actor.get_name()} spends 1 {ki_name} for Patient Defense, taking the Dodge action as a bonus action! Attacks against them have disadvantage."
+            elif use_focus:
+                desc = f"🥋 {actor.get_name()} spends 1 {ki_name} for Patient Defense, taking the Disengage and Dodge actions! Attacks against them have disadvantage."
+                if shield:
+                    desc += f" Gained {shield} temporary HP."
+            else:
+                desc = f"🥋 {actor.get_name()} uses Patient Defense to Disengage! Movement will not provoke opportunity attacks."
             combat_action = CombatAction.objects.create(
                 combat_session=session,
                 actor=actor,
@@ -4057,7 +4104,7 @@ class CombatActionMixin:
             )
             return Response({
                 "message": desc,
-                "dodge_active": True,
+                "dodge_active": use_focus,
                 "remaining_ki": actor.feature_uses['ki_pool_remaining'],
                 "action": CombatActionSerializer(combat_action).data
             })
@@ -4066,18 +4113,30 @@ class CombatActionMixin:
             if actor.bonus_action_used:
                 return Response({"error": f"{actor.get_name()} has already used their bonus action this turn."}, status=status.HTTP_400_BAD_REQUEST)
             ki = actor.get_ki_pool_remaining()
-            if ki < 1:
-                return Response({"error": "Not enough Ki points (requires 1 Ki)."}, status=status.HTTP_400_BAD_REQUEST)
+            ki_name = 'Focus Point' if actor.uses_srd_5_2() else 'Ki point'
+            # SRD 5.2: Dash for free, or spend a Focus Point to Disengage as well
+            srd_5_2 = actor.uses_srd_5_2()
+            use_focus = not srd_5_2 or (ki >= 1 and _spends_focus(request))
+            if use_focus and ki < 1:
+                return Response({"error": f"Not enough {ki_name}s (requires 1)."}, status=status.HTTP_400_BAD_REQUEST)
             
             subaction = request.data.get('subaction', 'disengage').lower()
-            actor.feature_uses['ki_pool_remaining'] = ki - 1
+            actor.feature_uses['ki_pool_remaining'] = ki - 1 if use_focus else ki
             actor.bonus_action_used = True
-            if subaction == 'dash':
+            if srd_5_2:
+                subaction = 'dash'
                 actor.movement_used = max(0, actor.movement_used - actor.speed)
-                desc = f"🥋 {actor.get_name()} spends 1 Ki point for Step of the Wind: Dash! Movement increased and jump distance doubled."
+                if use_focus:
+                    actor.feature_uses['disengaged'] = True
+                    desc = f"🥋 {actor.get_name()} spends 1 {ki_name} for Step of the Wind, taking the Disengage and Dash actions! Jump distance doubled."
+                else:
+                    desc = f"🥋 {actor.get_name()} uses Step of the Wind to Dash! Movement increased."
+            elif subaction == 'dash':
+                actor.movement_used = max(0, actor.movement_used - actor.speed)
+                desc = f"🥋 {actor.get_name()} spends 1 {ki_name} for Step of the Wind: Dash! Movement increased and jump distance doubled."
             else:
                 actor.feature_uses['disengaged'] = True
-                desc = f"🥋 {actor.get_name()} spends 1 Ki point for Step of the Wind: Disengage! Movement will not provoke opportunity attacks."
+                desc = f"🥋 {actor.get_name()} spends 1 {ki_name} for Step of the Wind: Disengage! Movement will not provoke opportunity attacks."
             
             actor.save(update_fields=['feature_uses', 'bonus_action_used', 'movement_used'])
             combat_action = CombatAction.objects.create(
@@ -4103,8 +4162,12 @@ class CombatActionMixin:
             if char_lvl < 5 and not any('stunning strike' in f.name.lower() for f in (actor.character.features.all() if actor.character else [])):
                 return Response({"error": "Stunning Strike requires Monk level 5+."}, status=status.HTTP_400_BAD_REQUEST)
             ki = actor.get_ki_pool_remaining()
+            ki_name = 'Focus Point' if actor.uses_srd_5_2() else 'Ki point'
             if ki < 1:
-                return Response({"error": "Not enough Ki points (requires 1 Ki)."}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"error": f"Not enough {ki_name}s (requires 1)."}, status=status.HTTP_400_BAD_REQUEST)
+            
+            if actor.uses_srd_5_2() and actor.feature_uses.get('stunning_strike_used_this_turn'):
+                return Response({"error": "Stunning Strike can only be used once per turn."}, status=status.HTTP_400_BAD_REQUEST)
             
             if not target_id or int(target_id) == actor.id:
                 return Response({"error": "Stunning Strike requires a target creature."}, status=status.HTTP_400_BAD_REQUEST)
@@ -4119,18 +4182,26 @@ class CombatActionMixin:
             total_save = r + con_mod
             
             actor.feature_uses['ki_pool_remaining'] = ki - 1
+            actor.feature_uses['stunning_strike_used_this_turn'] = True
             actor.save(update_fields=['feature_uses'])
             
             stunned_cond, _ = Condition.objects.get_or_create(name='stunned')
+            already_stunned = target_creature.conditions.filter(name__iexact='stunned').exists()
             if total_save < ki_dc and not target_creature.apply_condition(stunned_cond):
                 desc = f"🛡️ {actor.get_name()} attempts Stunning Strike, but {target_creature.get_name()} is immune to being stunned!"
                 stun_success = False
             elif total_save < ki_dc:
-                desc = f"⚡ {actor.get_name()} channels Ki into a Stunning Strike! {target_creature.get_name()} failed CON save ({r}+{con_mod}={total_save} vs DC {ki_dc}) and is STUNNED until end of next turn!"
+                if not already_stunned:
+                    until_next_turn(actor, target_creature, condition='stunned')
+                desc = f"⚡ {actor.get_name()} lands a Stunning Strike! {target_creature.get_name()} failed CON save ({r}+{con_mod}={total_save} vs DC {ki_dc}) and is STUNNED until {actor.get_name()}'s next turn!"
                 stun_success = True
             else:
                 desc = f"🛡️ {actor.get_name()} attempts Stunning Strike, but {target_creature.get_name()} resisted with CON save ({r}+{con_mod}={total_save} vs DC {ki_dc})."
                 stun_success = False
+                if actor.uses_srd_5_2():
+                    until_next_turn(actor, target_creature, {
+                        'slowed_speed_reduction': (target_creature.speed or 0) // 2, 'staggered': True})
+                    desc += f" Until {actor.get_name()}'s next turn, its speed is halved and the next attack against it has advantage."
             
             combat_action = CombatAction.objects.create(
                 combat_session=session,
@@ -4209,23 +4280,28 @@ class CombatActionMixin:
             if char_lvl < 2 and not any('wild shape' in f.name.lower() for f in (actor.character.features.all() if actor.character else [])):
                 return Response({"error": "Wild Shape requires Druid level 2+."}, status=status.HTTP_400_BAD_REQUEST)
             
-            is_end = ('end' in clean_name) or bool(request.data.get('end_wild_shape', False))
+            is_end = ('end' in clean_name) or bool(request.data.get('end_wild_shape') or request.data.get('revert'))
             is_active = bool(actor.feature_uses.get('wild_shaped', False))
+            srd_5_2 = actor.uses_srd_5_2()
+            if srd_5_2 and actor.bonus_action_used:
+                return Response({"error": f"{actor.get_name()} has already used their bonus action this turn."}, status=status.HTTP_400_BAD_REQUEST)
             
             if is_end:
                 if not is_active:
                     return Response({"error": f"{actor.get_name()} is not currently Wild Shaped."}, status=status.HTTP_400_BAD_REQUEST)
-                orig_hp = actor.feature_uses.get('pre_wild_shape_hp', actor.max_hp)
+                orig_hp = actor.feature_uses.get('pre_wild_shape_hp', actor.current_hp)
                 orig_max_hp = actor.feature_uses.get('pre_wild_shape_max_hp', actor.max_hp)
                 orig_ac = actor.feature_uses.get('pre_wild_shape_ac', actor.armor_class)
                 beast_name = actor.feature_uses.get('wild_shape_beast', 'Beast')
                 
+                if srd_5_2:
+                    actor.bonus_action_used = True
                 actor.current_hp = orig_hp
                 actor.max_hp = orig_max_hp
                 actor.armor_class = orig_ac
                 actor.feature_uses['wild_shaped'] = False
                 actor.feature_uses['wild_shape_beast'] = None
-                actor.save(update_fields=['current_hp', 'max_hp', 'armor_class', 'feature_uses'])
+                actor.save(update_fields=['current_hp', 'max_hp', 'armor_class', 'feature_uses', 'bonus_action_used'])
                 
                 desc = f"🌿 {actor.get_name()} sheds their {beast_name} form and reverts to normal humanoid shape ({orig_hp}/{orig_max_hp} HP, AC {orig_ac})."
                 combat_action = CombatAction.objects.create(
@@ -4260,22 +4336,37 @@ class CombatActionMixin:
                     'panther': {'name': 'Panther', 'hp': 13, 'ac': 12, 'speed': 50},
                 }
                 b = beast_stats.get(beast_choice.lower(), beast_stats['wolf'])
+                if srd_5_2 and char_lvl < 8 and b['name'] in ('Brown Bear', 'Dire Wolf'):
+                    return Response({"error": f"A {b['name']} (CR 1) requires Druid level 8+."}, status=status.HTTP_400_BAD_REQUEST)
                 
-                actor.feature_uses['pre_wild_shape_hp'] = actor.current_hp
-                actor.feature_uses['pre_wild_shape_max_hp'] = actor.max_hp
+                if srd_5_2:  # The druid's own Hit Points stay
+                    actor.feature_uses.pop('pre_wild_shape_hp', None)
+                    actor.feature_uses.pop('pre_wild_shape_max_hp', None)
+                else:
+                    actor.feature_uses['pre_wild_shape_hp'] = actor.current_hp
+                    actor.feature_uses['pre_wild_shape_max_hp'] = actor.max_hp
                 actor.feature_uses['pre_wild_shape_ac'] = actor.armor_class
                 actor.feature_uses['wild_shaped'] = True
                 actor.feature_uses['wild_shape_beast'] = b['name']
                 actor.feature_uses['wild_shape_uses_remaining'] = rem_uses - 1
                 
-                actor.current_hp = b['hp']
-                actor.max_hp = b['hp']
                 actor.armor_class = b['ac']
-                actor.action_used = True
-                actor.attacks_remaining = 0
-                actor.save(update_fields=['current_hp', 'max_hp', 'armor_class', 'feature_uses', 'action_used', 'attacks_remaining'])
+                if srd_5_2:
+                    # A bonus action. The druid keeps their Hit Points and gets temporary ones
+                    actor.temporary_hp = max(actor.temporary_hp or 0, char_lvl)
+                    actor.bonus_action_used = True
+                    gained = f"{char_lvl} temporary HP"
+                else:
+                    actor.current_hp = b['hp']
+                    actor.max_hp = b['hp']
+                    actor.action_used = True
+                    actor.attacks_remaining = 0
+                    gained = f"{b['hp']} Beast HP"
+                actor.save(update_fields=[
+                    'current_hp', 'max_hp', 'armor_class', 'feature_uses',
+                    'action_used', 'bonus_action_used', 'attacks_remaining'])
                 
-                desc = f"🐾 {actor.get_name()} magically transforms into a {b['name']}! (Gained {b['hp']} Beast HP, AC {b['ac']})"
+                desc = f"🐾 {actor.get_name()} magically transforms into a {b['name']}! (Gained {gained}, AC {b['ac']})"
                 combat_action = CombatAction.objects.create(
                     combat_session=session,
                     actor=actor,

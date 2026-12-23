@@ -64,7 +64,7 @@ class CharacterFeatureSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         # Dynamic options fallback for Favored Enemy & Natural Explorer if options list is empty
-        if not data.get('options'):
+        if not data.get('options') and instance.character.ruleset_version != '2024':
             name_lower = (instance.name or '').lower()
             if 'favored enemy' in name_lower:
                 from campaigns.class_features_data import FAVORED_ENEMY_OPTIONS
@@ -74,6 +74,9 @@ class CharacterFeatureSerializer(serializers.ModelSerializer):
                 from campaigns.class_features_data import NATURAL_EXPLORER_OPTIONS
                 data['options'] = NATURAL_EXPLORER_OPTIONS
                 data['choice_limit'] = 1
+        from campaigns.srd_classes import OPTION_TEXTS
+        data['option_descriptions'] = {
+            option: OPTION_TEXTS[option] for option in data.get('options') or [] if option in OPTION_TEXTS}
         return data
         
     def validate(self, data):
@@ -87,7 +90,7 @@ class CharacterFeatureSerializer(serializers.ModelSerializer):
             if instance:
                 options = instance.options
                 choice_limit = instance.choice_limit
-                if not options:
+                if not options and instance.character.ruleset_version != '2024':
                     name_lower = (instance.name or '').lower()
                     if 'favored enemy' in name_lower:
                         from campaigns.class_features_data import FAVORED_ENEMY_OPTIONS
@@ -727,17 +730,9 @@ class CharacterSerializer(serializers.ModelSerializer):
         # Apply Class Features (Level 1)
         if character_class:
             from campaigns.class_features_data import get_class_features
-            features = get_class_features(character_class.name, 1, ruleset=ruleset_version)
-            for feature_data in features:
-                CharacterFeature.objects.create(
-                    character=character,
-                    name=feature_data['name'],
-                    feature_type='class',
-                    description=feature_data['description'],
-                    source=f"{character_class.name} Level 1",
-                    options=feature_data.get('options', []),
-                    choice_limit=feature_data.get('choice_limit', 1)
-                )
+            from campaigns.srd_classes import grant_feature
+            for feature_data in get_class_features(character_class.name, 1, ruleset=ruleset_version):
+                grant_feature(character, feature_data, f"{character_class.name} Level 1")
         # Recalculate derived stats (like Armor Class from Unarmored Defense)
         from .inventory_management import recalculate_armor_class
         recalculate_armor_class(character)
@@ -752,12 +747,14 @@ class CharacterSerializer(serializers.ModelSerializer):
         
         # Check for ASI levels if level increased
         if new_level > old_level:
-            asi_levels = [4, 8, 12, 16, 19, 20]
+            from campaigns.srd_classes import asi_levels, subclass_level
+
+            class_name = instance.character_class.name if instance.character_class else None
             pending = instance.pending_asi_levels or []
             
             # Check all levels reached in this update
             for level in range(old_level + 1, new_level + 1):
-                if level in asi_levels and level not in pending:
+                if level in asi_levels(class_name, instance.ruleset_version) and level not in pending:
                     pending.append(level)
             
             if pending != instance.pending_asi_levels:
@@ -765,52 +762,30 @@ class CharacterSerializer(serializers.ModelSerializer):
                 instance.save(update_fields=['pending_asi_levels'])
             
             # Check for Subclass Selection
-            if not instance.subclass:
-                subclass_levels = {
-                    'Cleric': 1,
-                    'Druid': 2,
-                    'Wizard': 2,
-                    'Sorcerer': 1,
-                    'Warlock': 1,
-                }
-                default_subclass_level = 3
-                # Get class name safely
-                class_name = instance.character_class.name if instance.character_class else None
-                if class_name:
-                    required_level = subclass_levels.get(class_name, default_subclass_level)
-                    if new_level >= required_level:
-                        instance.pending_subclass_selection = True
-                        instance.save(update_fields=['pending_subclass_selection'])
+            if (class_name and not instance.subclass
+                    and new_level >= subclass_level(class_name, instance.ruleset_version)):
+                instance.pending_subclass_selection = True
+                instance.save(update_fields=['pending_subclass_selection'])
             
             # Apply Class Features for gained levels
-            if instance.character_class:
-                from campaigns.class_features_data import get_class_features
+            if class_name:
+                from campaigns.class_features_data import get_class_features, get_subclass_features
+                from campaigns.srd_classes import grant_feature
 
-                from .models import CharacterFeature
-                
                 # We need to apply features for ALL levels gained in this jump
                 for level in range(old_level + 1, new_level + 1):
-                    # Handle case-insensitive class name lookup
-                    features = get_class_features(instance.character_class.name.lower(), level)
-                    for feature_data in features:
-                        CharacterFeature.objects.get_or_create(
-                            character=instance,
-                            name=feature_data['name'],
-                            defaults={
-                                'feature_type': 'class',
-                                'description': feature_data['description'],
-                                'source': f"{instance.character_class.name} Level {level}",
-                                'options': feature_data.get('options', []),
-                                'choice_limit': feature_data.get('choice_limit', 1)
-                            }
-                        )
+                    for feature_data in get_class_features(class_name, level, instance.ruleset_version):
+                        grant_feature(instance, feature_data, f"{class_name} Level {level}")
+                    if instance.subclass:
+                        for feature_data in get_subclass_features(instance.subclass, level, instance.ruleset_version):
+                            grant_feature(instance, feature_data, f"{instance.subclass} Level {level}")
 
         return instance
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        # Ensure level 20 characters have an Epic Boon / Feat selection pending if not yet chosen
-        if instance.level >= 20:
+        # Ensure level 20 characters under the 2014 rules have an Epic Boon / Feat selection pending if not yet chosen
+        if instance.level >= 20 and instance.ruleset_version != '2024':
             pending = list(instance.pending_asi_levels or [])
             if 20 not in pending:
                 has_lvl20_feat = instance.character_feats.filter(level_taken=20).exists()

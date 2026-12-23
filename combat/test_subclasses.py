@@ -544,7 +544,7 @@ class SubclassSpecializationTests(APITestCase):
     def test_land_druid_lands_aid_burst(self):
         """Land's Aid damages enemies in 10 ft radius and heals ally."""
         druid_char = self._create_character('Sylva', self.druid_class, level=3, subclass='Circle of the Land')
-        druid_p = self._create_participant('Sylva', character=druid_char, feature_uses={'wild_shape_uses': 2})
+        druid_p = self._create_participant('Sylva', character=druid_char, feature_uses={'wild_shape_uses_remaining': 2})
         druid_p.position_x = 10
         druid_p.position_y = 10
         druid_p.save()
@@ -566,7 +566,7 @@ class SubclassSpecializationTests(APITestCase):
 
         self.assertTrue(res['success'])
         druid_p.refresh_from_db()
-        self.assertEqual(druid_p.feature_uses['wild_shape_uses'], 1)
+        self.assertEqual(druid_p.feature_uses['wild_shape_uses_remaining'], 1)
         self.assertTrue(druid_p.action_used)
 
         ally.refresh_from_db()
@@ -576,7 +576,8 @@ class SubclassSpecializationTests(APITestCase):
 
     def test_land_druid_lands_stride_and_natures_ward(self):
         """Land's Stride ignores difficult terrain; Nature's Ward provides poison immunity/resistance."""
-        druid_char = self._create_character('Sylva', self.druid_class, level=10, subclass='Circle of the Land')
+        druid_char = self._create_character(
+            'Sylva', self.druid_class, level=10, subclass='Circle of the Land', ruleset='2014')
         druid_p = self._create_participant('Sylva', character=druid_char)
 
         self.assertTrue(has_lands_stride(druid_p))

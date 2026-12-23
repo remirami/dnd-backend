@@ -580,9 +580,13 @@ class CharacterXP(models.Model):
                 stats.spell_attack_bonus = calculate_spell_attack_bonus(character, spellcasting_ability)
                 stats.save()
         
-        # Handle Ability Score Improvements (ASI) / Epic Boons at levels 4, 8, 12, 16, 19, 20
-        asi_levels = [4, 8, 12, 16, 19, 20]
-        levels_with_asi = [lvl for lvl in range(old_level + 1, new_level + 1) if lvl in asi_levels]
+        # Handle Ability Score Improvements (ASI) / Epic Boons
+        from .srd_classes import asi_levels, grant_feature, subclass_level
+
+        class_name = character.character_class.name
+        ruleset = character.ruleset_version
+        class_asi_levels = asi_levels(class_name, ruleset)
+        levels_with_asi = [lvl for lvl in range(old_level + 1, new_level + 1) if lvl in class_asi_levels]
         
         # Mark ASI as pending for player choice instead of auto-applying
         if levels_with_asi:
@@ -594,41 +598,21 @@ class CharacterXP(models.Model):
             # Note: ASI will be applied when player makes choice via API endpoint
         
         # Check if subclass selection is needed
-        # Most classes choose subclass at level 3, some at level 2 (Cleric, Druid, Wizard)
-        subclass_levels = {
-            'cleric': 1,  # Divine Domain at level 1
-            'druid': 2,   # Druid Circle at level 2
-            'wizard': 2,  # Arcane Tradition at level 2
-            'sorcerer': 1, # Sorcerous Origin at level 1
-            'warlock': 1,  # Otherworldly Patron at level 1
-        }
-        default_subclass_level = 3  # Most classes choose at level 3
-        
-        subclass_level = subclass_levels.get(character.character_class.name, default_subclass_level)
-        
-        if new_level >= subclass_level and not character.subclass:
+        if new_level >= subclass_level(class_name, ruleset) and not character.subclass:
             # Mark that subclass selection is needed
             self.pending_subclass_selection = True
         
         # Apply class features - create CharacterFeature instances
-        from characters.models import CharacterFeature
-
         from .class_features_data import get_class_features, get_subclass_features
         
         features_gained = []
         for level in range(old_level + 1, new_level + 1):
             # Get features for this level from the class features data
-            class_features = get_class_features(character.character_class.name, level)
+            class_features = get_class_features(class_name, level, ruleset)
             
             for feature_data in class_features:
                 # Create CharacterFeature instance
-                CharacterFeature.objects.create(
-                    character=character,
-                    name=feature_data['name'],
-                    feature_type='class',
-                    description=feature_data['description'],
-                    source=f"{character.character_class.name} Level {level}"
-                )
+                grant_feature(character, feature_data, f"{character.character_class.name} Level {level}")
                 
                 # Track for return value
                 features_gained.append({
@@ -640,17 +624,11 @@ class CharacterXP(models.Model):
             
             # Apply subclass features if character has a subclass
             if character.subclass:
-                subclass_features = get_subclass_features(character.subclass, level)
+                subclass_features = get_subclass_features(character.subclass, level, ruleset)
                 
                 for feature_data in subclass_features:
                     # Create CharacterFeature instance
-                    CharacterFeature.objects.create(
-                        character=character,
-                        name=feature_data['name'],
-                        feature_type='class',
-                        description=feature_data['description'],
-                        source=f"{character.subclass} Level {level}"
-                    )
+                    grant_feature(character, feature_data, f"{character.subclass} Level {level}")
                     
                     # Track for return value
                     features_gained.append({

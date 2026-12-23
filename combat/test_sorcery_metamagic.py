@@ -248,7 +248,9 @@ class SorceryAndMetamagicTests(TestCase):
         self.assertFalse(self.sorcerer_part.action_used)
 
     def test_twinned_spell_hits_second_target(self):
-        """Twinned Spell: Striking a primary target with Ray of Sickness also strikes a twinned target."""
+        """Twinned Spell (2014): Striking a primary target with Ray of Sickness also strikes a twinned target."""
+        self.sorcerer_part.character.ruleset_version = '2014'
+        self.sorcerer_part.character.save()
         view = CombatSessionViewSet.as_view({'post': 'cast_spell'})
         hp1_before = self.target1.current_hp
         hp2_before = self.target2.current_hp

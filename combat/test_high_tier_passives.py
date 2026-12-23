@@ -199,7 +199,7 @@ class HighTierPassivesTests(TestCase):
 
     def test_barbarian_relentless_rage_success_and_scaling(self):
         """Barbarian Level 11+ raging makes CON save DC 10 (+5 scaling) to remain at 1 HP."""
-        barb_char = self._create_character('Wulfgar', self.barbarian_class, level=11, stats_dict={'constitution': 16, 'strength': 18})
+        barb_char = self._create_character('Wulfgar', self.barbarian_class, level=11, stats_dict={'constitution': 16, 'strength': 18}, ruleset='2014')
         barb_p = self._create_participant(
             'Wulfgar',
             character=barb_char,

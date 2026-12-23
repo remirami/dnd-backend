@@ -16,6 +16,10 @@ class Fight {
     return response.json();
   }
 
+  async heroState() {
+    return (await this.session()).participants.find((p: { id: number }) => p.id === this.hero);
+  }
+
   async heroConditions(): Promise<string[]> {
     const hero = (await this.session()).participants.find((p: { id: number }) => p.id === this.hero);
     return hero.conditions.map((c: { name: string } | string) => (typeof c === 'string' ? c : c.name).toLowerCase());
@@ -176,4 +180,18 @@ test('a spell cast on the page follows SRD 5.2', async ({ page, startFight }) =>
     expect(cast!.damage_amount).toBeGreaterThanOrEqual(3); // 3d8, or twice that with a critical hit
     expect(cast!.damage_amount).toBeLessThanOrEqual(48);
   }
+});
+
+test('a druid keeps their hit points in Wild Shape, and can change back', async ({ page, startFight }) => {
+  const fight = await startFight('Zombie', data().druid);
+  const openFeatures = () => page.getByRole('button', { name: /Features/ }).first().click();
+  await openFeatures();
+  await page.getByRole('button', { name: 'Transform' }).click();
+  await expect.poll(async () => (await fight.heroState()).armor_class).toBe(13);
+  expect((await fight.heroState()).max_hp).toBe(5000);
+  await fight.endTurn();
+  await openFeatures();
+  await page.getByRole('button', { name: 'Revert Form' }).click();
+  await expect.poll(async () => (await fight.heroState()).armor_class).toBe(10);
+  expect((await fight.heroState()).current_hp).toBeGreaterThan(4900);
 });

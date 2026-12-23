@@ -5,7 +5,7 @@ Strictly compliant with official SRD 5.1 & 2024 SRD 5.2 rules.
 Covers:
 - Paladin Aura of Protection (Level 6+, range 30 ft at level 18+)
 - Paladin Aura of Courage (Level 10+, range 30 ft at level 18+)
-- Rogue Reliable Talent (Level 11+)
+- Rogue Reliable Talent (Level 11+, or 7+ in the SRD 5.2)
 - Barbarian Relentless Rage (Level 11+)
 - Barbarian Indomitable Might (Level 18+)
 - Fighter Indomitable (Level 9+, 13+, 17+)
@@ -146,12 +146,13 @@ def is_protected_by_aura_of_courage(participant) -> bool:
 
 
 def has_reliable_talent(participant) -> bool:
-    """Rogue level 11+ grants Reliable Talent."""
+    """Rogue level 11+ (level 7+ in the SRD 5.2) grants Reliable Talent."""
     if not participant or not getattr(participant, 'character', None):
         return False
     char = participant.character
     char_class = getattr(char, 'character_class', None)
-    if char_class and char_class.name.lower() == 'rogue' and getattr(char, 'level', 1) >= 11:
+    if char_class and char_class.name.lower() == 'rogue' and getattr(char, 'level', 1) >= (
+            7 if getattr(char, 'ruleset_version', '2014') == '2024' else 11):
         return True
     features = getattr(char, 'features', None)
     if features and features.filter(name__icontains='Reliable Talent').exists():

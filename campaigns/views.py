@@ -1390,35 +1390,18 @@ class CampaignViewSet(viewsets.ModelViewSet):
             xp_tracking.save()
             
             # Apply subclass features retroactively for current level
-            from characters.models import CharacterFeature
-
             from .class_features_data import get_subclass_features
+            from .srd_classes import grant_feature
             
             features_applied = []
             current_level = character.level
             
-            # Determine when subclass features start
-            subclass_levels = {
-                'cleric': 1,
-                'druid': 2,
-                'wizard': 2,
-                'sorcerer': 1,
-                'warlock': 1,
-            }
-            start_level = subclass_levels.get(character.character_class.name, 3)
-            
-            # Apply all subclass features from start_level to current level
-            for level in range(start_level, current_level + 1):
-                subclass_features = get_subclass_features(subclass, level)
+            # Apply all subclass features up to the current level
+            for level in range(1, current_level + 1):
+                subclass_features = get_subclass_features(subclass, level, character.ruleset_version)
                 
                 for feature_data in subclass_features:
-                    CharacterFeature.objects.create(
-                        character=character,
-                        name=feature_data['name'],
-                        feature_type='class',
-                        description=feature_data['description'],
-                        source=f"{subclass} Level {level}"
-                    )
+                    grant_feature(character, feature_data, f"{subclass} Level {level}")
                     
                     features_applied.append({
                         'level': level,

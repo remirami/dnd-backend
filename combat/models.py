@@ -1,4 +1,5 @@
 import random
+import re
 
 from django.contrib.auth.models import User
 from django.core.validators import MaxValueValidator, MinValueValidator
@@ -7,6 +8,14 @@ from django.utils import timezone
 
 from bestiary.models import Condition, DamageType
 from characters.models import Character
+from combat.class_resources import (
+    channel_divinity_uses,
+    is_srd_5_2,
+    martial_arts_die,
+    rage_uses,
+    second_wind_uses,
+    wild_shape_uses,
+)
 from encounters.models import Encounter, EncounterEnemy
 
 
@@ -755,30 +764,22 @@ class CombatParticipant(models.Model):
         self._resolved_enemy_cache = enemy
         return enemy
 
+    def uses_srd_5_2(self) -> bool:
+        """Whether this is a character made with the SRD 5.2 rules"""
+        return bool(self.character) and is_srd_5_2(self.character)
+
     def _has_character_feature(self, *terms, exact: bool = False) -> bool:
-        """Helper to check if character has a feature by name, using prefetch cache when available."""
+        """
+        Helper to check if character has a feature by name. `terms` must be whole words of the
+        name, so "ki" doesn't match "Class Skills" and "rage" doesn't match "Aura of Courage".
+        """
         if not self.character:
             return False
-        if hasattr(self.character, '_prefetched_objects_cache') and 'features' in self.character._prefetched_objects_cache:
-            for feat in self.character._prefetched_objects_cache['features']:
-                feat_name = (feat.name or '').lower()
-                for term in terms:
-                    term_lower = term.lower()
-                    if exact:
-                        if feat_name == term_lower:
-                            return True
-                    else:
-                        if term_lower in feat_name:
-                            return True
-            return False
-
-        q = models.Q()
-        for term in terms:
-            if exact:
-                q |= models.Q(name__iexact=term)
-            else:
-                q |= models.Q(name__icontains=term)
-        return self.character.features.filter(q).exists()
+        names = [(feature.name or '').lower() for feature in self.character.features.all()]
+        if exact:
+            return any(term.lower() in names for term in terms)
+        pattern = re.compile(r'(?<!\w)(?:' + '|'.join(re.escape(term.lower()) for term in terms) + r')(?!\w)')
+        return any(pattern.search(name) for name in names)
 
     def init_recharge_state(self):
         """Initialize all recharge abilities to charged (ready)."""
@@ -1060,8 +1061,9 @@ class CombatParticipant(models.Model):
         if self.character:
             try:
                 if self.character.character_class and self.character.character_class.name.lower() == 'ranger' and (self.character.level or 1) >= 20:
-                    return True
-                return self._has_character_feature('foe slayer')
+                    # In the SRD 5.2, Foe Slayer makes Hunter's Mark stronger instead
+                    return not self.uses_srd_5_2()
+                return not self.uses_srd_5_2() and self._has_character_feature('foe slayer')
             except Exception:
                 pass
         return False
@@ -2296,7 +2298,7 @@ class CombatParticipant(models.Model):
                 from combat.high_tier_passives import check_relentless_rage
                 success, dc, save_total, msg = check_relentless_rage(self)
                 if success:
-                    self.current_hp = 1
+                    self.current_hp = min(self.max_hp, 2 * (self.character.level or 1)) if self.uses_srd_5_2() else 1
                     self.is_active = True
                     self.last_relentless_rage_triggered = True
                     self.relentless_rage_details = {
@@ -2397,9 +2399,16 @@ class CombatParticipant(models.Model):
             frightened_cond = self.conditions.filter(name__iexact='frightened').first()
             if frightened_cond:
                 self.conditions.remove(frightened_cond)
+            if self.feature_uses.pop('turned_incapacitated', False):
+                self.conditions.remove(*self.conditions.filter(name__iexact='incapacitated'))
 
         # 5e Wild Shape: Revert to normal form when beast HP drops to 0
-        if self.feature_uses and self.feature_uses.get('wild_shaped') and potential_hp <= 0:
+        if self.feature_uses and self.feature_uses.get('wild_shaped') and potential_hp <= 0 and 'pre_wild_shape_max_hp' not in self.feature_uses:
+            # SRD 5.2: the form has no Hit Points of its own, and ends when the druid drops
+            self.armor_class = self.feature_uses.get('pre_wild_shape_ac', self.armor_class)
+            self.feature_uses['wild_shaped'] = False
+            self.feature_uses['wild_shape_beast'] = None
+        elif self.feature_uses and self.feature_uses.get('wild_shaped') and potential_hp <= 0:
             excess = abs(potential_hp)
             orig_hp = self.feature_uses.get('pre_wild_shape_hp', self.max_hp)
             orig_max_hp = self.feature_uses.get('pre_wild_shape_max_hp', self.max_hp)
@@ -2435,19 +2444,7 @@ class CombatParticipant(models.Model):
         """Get maximum Rage uses per long rest based on Barbarian level"""
         if not self.character or not self.is_barbarian():
             return 0
-        lvl = self.character.level or 1
-        if lvl >= 20:
-            return 999  # Unlimited
-        elif lvl >= 17:
-            return 6
-        elif lvl >= 12:
-            return 5
-        elif lvl >= 6:
-            return 4
-        elif lvl >= 3:
-            return 3
-        else:
-            return 2
+        return rage_uses(self.character.level or 1, self.uses_srd_5_2())
 
     def get_rage_uses_remaining(self):
         """Get remaining Rage uses for this Barbarian"""
@@ -2676,29 +2673,13 @@ class CombatParticipant(models.Model):
         return base_dc
 
     def get_channel_divinity_max_uses(self):
-        """
-        Get max Channel Divinity uses based on Cleric / Paladin level:
-        Cleric:
-          Level 2-5: 1 use
-          Level 6-17: 2 uses
-          Level 18-20: 3 uses
-        Paladin:
-          Level 3+: 1 use
-        """
+        """Get max Channel Divinity uses based on Cleric / Paladin level"""
         if not self.character:
             return 0
         lvl = self.character.level or 1
-        if self.is_cleric():
-            if lvl >= 18:
-                return 3
-            elif lvl >= 6:
-                return 2
-            elif lvl >= 2:
-                return 1
-            return 0
-        elif self.is_paladin():
-            return 1 if lvl >= 3 else 0
-        return 0
+        is_cleric = self.is_cleric()
+        return channel_divinity_uses(
+            lvl if is_cleric else 0, lvl if not is_cleric and self.is_paladin() else 0, self.uses_srd_5_2())
 
     def get_channel_divinity_uses_remaining(self):
         """Get remaining Channel Divinity uses"""
@@ -2729,14 +2710,19 @@ class CombatParticipant(models.Model):
         """Get martial arts damage die based on Monk level"""
         if not self.character or not self.is_monk():
             return "1d4"
-        lvl = self.character.level or 1
-        if lvl >= 17:
-            return "1d10"
-        elif lvl >= 11:
-            return "1d8"
-        elif lvl >= 5:
-            return "1d6"
-        return "1d4"
+        return martial_arts_die(self.character.level or 1, self.uses_srd_5_2())
+
+    def get_second_wind_max_uses(self):
+        """Get max Second Wind uses for a Fighter"""
+        if not self.character or not self.is_fighter():
+            return 0
+        return second_wind_uses(self.character.level or 1, self.uses_srd_5_2())
+
+    def get_second_wind_uses_remaining(self):
+        """Get remaining Second Wind uses"""
+        uses = self.feature_uses if isinstance(self.feature_uses, dict) else {}
+        maximum = self.get_second_wind_max_uses()
+        return uses.get('second_wind_uses_remaining', 0 if uses.get('second_wind_used') else maximum)
 
     def get_bardic_inspiration_max_uses(self):
         """Get max Bardic Inspiration uses = max(1, Charisma modifier)"""
@@ -2767,11 +2753,10 @@ class CombatParticipant(models.Model):
         return self.feature_uses.get('bardic_inspiration_uses_remaining', max_uses)
 
     def get_wild_shape_max_uses(self):
-        """Druid Wild Shape: 2 uses per short/long rest at level 2+"""
+        """Get max Wild Shape uses based on Druid level"""
         if not self.character or not self.is_druid():
             return 0
-        lvl = self.character.level or 1
-        return 2 if lvl >= 2 else 0
+        return wild_shape_uses(self.character.level or 1, self.uses_srd_5_2())
 
     def get_wild_shape_uses_remaining(self):
         """Get remaining Wild Shape uses"""
@@ -3196,6 +3181,8 @@ class CombatParticipant(models.Model):
     
     def reset_turn(self):
         """Reset action economy at start of turn"""
+        from combat.turn_effects import end_turn_effects
+        end_turn_effects(self)
         self.action_used = False
         self.bonus_action_used = False
         self.reaction_used = False
@@ -3219,6 +3206,7 @@ class CombatParticipant(models.Model):
             self.feature_uses['shield_spell_active'] = False
             self.feature_uses['colossus_slayer_used_this_turn'] = False
             self.feature_uses['open_hand_flurry_attacks_remaining'] = 0
+            self.feature_uses['stunning_strike_used_this_turn'] = False
 
         # Champion Fighter: Survivor (regain 5 + CON modifier HP if <= half HP at turn start)
         try:

@@ -1,12 +1,13 @@
 """
 Sorcery Points and Metamagic System (SRD 5.2 5e Rules).
-Implements Font of Magic (Sorcerer Level 2+) and Metamagic (Sorcerer Level 3+):
+Implements Font of Magic (Sorcerer Level 2+) and Metamagic (Sorcerer Level 3+, or 2+ in the SRD 5.2):
 - Font of Magic:
   - Converting Spell Slots to Sorcery Points (Bonus Action)
   - Creating Spell Slots from Sorcery Points (Bonus Action)
 - Metamagic Options:
   - Quickened Spell (2 SP): Cast a 1-action spell as a Bonus Action
-  - Twinned Spell (Spell Level SP, min 1): Target a second creature with a single-target spell
+  - Twinned Spell (Spell Level SP, min 1): Target a second creature with a single-target spell.
+    In the SRD 5.2 it costs 1 SP, and only works on spells that a higher slot gives more targets
   - Subtle Spell (1 SP): Cast without verbal or somatic components
   - Empowered Spell (1 SP): Reroll up to CHA mod (min 1) damage dice
   - Heightened Spell (3 SP in 2014, 2 SP in 2024): Target has Disadvantage on the saving throw
@@ -216,6 +217,15 @@ def create_slot_from_sorcery_points(participant, slot_level: int) -> Tuple[bool,
     return True, cost, f"Spent {cost} Sorcery Points to create a Level {slot_level} spell slot."
 
 
+# The SRD 5.2 spells that a higher-level slot lets target one more creature
+TWINNED_SPELLS = [
+    'animal friendship', 'bane', 'banishment', 'bless', 'blindness/deafness', 'charm monster',
+    'charm person', 'command', 'enhance ability', 'fly', 'freedom of movement', 'gaseous form',
+    'heroism', 'hideous laughter', 'hold monster', 'hold person', 'invisibility', 'jump',
+    'longstrider', 'spider climb',
+]
+
+
 def get_metamagic_cost(metamagic_name: str, spell_level: Optional[int] = None, ruleset_version: str = '2014') -> Optional[int]:
     """Return the sorcery point cost for a given metamagic option."""
     if not metamagic_name:
@@ -226,6 +236,8 @@ def get_metamagic_cost(metamagic_name: str, spell_level: Optional[int] = None, r
     if clean_meta == 'quickened':
         return 2
     elif clean_meta == 'twinned':
+        if ruleset_version == '2024':
+            return 1
         lvl = 1 if (spell_level is None or spell_level == 0) else max(1, int(spell_level))
         return lvl
     elif clean_meta == 'subtle':
@@ -252,27 +264,35 @@ def can_use_metamagic(participant, metamagic_name: str, spell_level: Optional[in
     if not is_sorcerer_participant(participant):
         return False, None, f"{participant.get_name()} does not have Metamagic."
 
-    # Minimum level 3 for Metamagic unless overridden
+    ruleset = '2014'
+    if participant.character and getattr(participant.character, 'ruleset_version', None) == '2024':
+        ruleset = '2024'
+
+    # Minimum level for Metamagic unless overridden
+    minimum = 2 if ruleset == '2024' else 3
     lvl = 1
     if participant.character:
         lvl = participant.character.level or 1
     elif participant.feature_uses and 'level' in participant.feature_uses:
         lvl = participant.feature_uses['level']
 
-    has_metamagic_feature = (lvl >= 3)
+    has_metamagic_feature = (lvl >= minimum)
     if participant.feature_uses and participant.feature_uses.get('has_metamagic'):
         has_metamagic_feature = True
 
     if not has_metamagic_feature:
-        return False, None, "Metamagic is unlocked at Sorcerer level 3."
-
-    ruleset = '2014'
-    if participant.character and getattr(participant.character, 'ruleset_version', None) == '2024':
-        ruleset = '2024'
+        return False, None, f"Metamagic is unlocked at Sorcerer level {minimum}."
 
     cost = get_metamagic_cost(metamagic_name, spell_level, ruleset_version=ruleset)
     if cost is None:
         return False, None, f"Unknown Metamagic option: '{metamagic_name}'."
+
+    option = METAMAGIC_NAMES.get(metamagic_name.strip().lower())
+    if ruleset == '2024':
+        # Someone who hasn't picked their options yet can use any of them
+        feature = participant.character.features.filter(name='Metamagic').first()
+        if feature and feature.selection and option not in feature.selection:
+            return False, None, f"{participant.get_name()} doesn't know {option}."
 
     info = get_sorcery_points_info(participant)
     if info['current'] < cost:

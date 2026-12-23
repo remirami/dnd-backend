@@ -69,15 +69,14 @@ class Feat(models.Model):
         
         stats = character.stats
         
-        # Check level requirement
-        if character.level < self.minimum_level:
+        # Check level requirement: Epic Boons need level 19 (SRD 5.2) or 20 (2014 rules)
+        if getattr(self, 'category', 'other') == 'epic_boon' or (self.name and self.name.startswith('Boon of')):
+            from campaigns.srd_classes import boon_level
+            required = boon_level(character.ruleset_version)
+            if character.level < required:
+                return False, f"Requires level {required} (Epic Boon)"
+        elif character.level < self.minimum_level:
             return False, f"Requires level {self.minimum_level}"
-
-        # Epic Boons are strictly restricted to 20th-level characters
-        category = getattr(self, 'category', 'other')
-        if category == 'epic_boon' or (self.name and self.name.startswith('Boon of')):
-            if character.level < 20:
-                return False, "Requires level 20 (Epic Boon)"
 
         # Check if already acquired (unless repeatable like Skilled)
         from campaigns.feat_data import get_feat_config
