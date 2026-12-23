@@ -1348,6 +1348,11 @@ def apply_spell_post_effects(caster, target, spell_name, hit_or_save_failed=True
         effects_applied.append(f"{target.get_name()}'s speed is reduced by {reduction} ft.")
 
     if rule.get('grants_next_attack_advantage'):
+        if rule.get('name') == 'Guiding Bolt':
+            if not isinstance(target.feature_uses, dict):
+                target.feature_uses = {}
+            target.feature_uses['guided_until_round'] = target.combat_session.current_round + 1
+            target.save(update_fields=['feature_uses'])
         effects_applied.append(f"Mystical dim light glitters on {target.get_name()}, granting Advantage on the next attack roll against it.")
 
     return effects_applied

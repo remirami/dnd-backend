@@ -4,7 +4,7 @@ import { test as base, expect, type APIRequestContext, type Page } from '@playwr
 
 const SESSIONS = 'http://localhost:8000/api/combat/sessions/';
 
-type Action = { attack_name: string; description: string; damage_amount: number };
+type Action = { attack_name: string; description: string; damage_amount: number | null };
 
 /** One hero against one monster, on the real website and the real backend. */
 class Fight {
@@ -146,6 +146,11 @@ test('an Adult Red Dragon breathes fire and casts Fireball only once', async ({ 
 
 test('a spell cast on the page follows SRD 5.2', async ({ page, startFight }) => {
   const fight = await startFight('Brown Bear', data().caster);
+  // Some battlefields start with a pillar between the two, which blocks spells, so let the bear come close
+  await fight.endTurnsUntil(async () => {
+    const [one, other] = (await fight.session()).participants;
+    return Math.max(Math.abs(one.position_x - other.position_x), Math.abs(one.position_y - other.position_y)) <= 10;
+  });
   await page.getByRole('button', { name: /Spellbook/ }).first().click();
   await page.getByRole('button', { name: /Chromatic Orb/ }).first().click();
   const castButton = page.getByRole('button', { name: 'Cast Chromatic Orb' });
@@ -160,7 +165,15 @@ test('a spell cast on the page follows SRD 5.2', async ({ page, startFight }) =>
     cast = (await fight.actions()).find((action) => /Chromatic Orb/.test(`${action.attack_name} ${action.description}`));
     return !!cast;
   }).toBeTruthy();
-  expect(cast!.description).toContain(chosen);
-  expect(cast!.damage_amount).toBeGreaterThanOrEqual(3); // 3d8
-  expect(cast!.damage_amount).toBeLessThanOrEqual(24);
+  // The dice are real: +7 can miss the bear's Armor Class of 11, or 13 behind half cover
+  expect(cast!.description).toMatch(/vs AC (11|13) - (MISS|HIT|CRITICAL HIT)/);
+  if (/ - MISS/.test(cast!.description)) {
+    expect(cast!.damage_amount).toBeNull();
+    // Those older websites don't show misses either
+    if (chosen === 'cold') await expect(page.getByText(/miss/i).first()).toBeVisible();
+  } else {
+    expect(cast!.description).toContain(chosen);
+    expect(cast!.damage_amount).toBeGreaterThanOrEqual(3); // 3d8, or twice that with a critical hit
+    expect(cast!.damage_amount).toBeLessThanOrEqual(48);
+  }
 });

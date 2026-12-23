@@ -414,6 +414,14 @@ def evaluate_attack_roll_conditions(attacker, target, is_melee=True):
             disadvantage = True
             reasons.append(f"Target has Protection from Evil and Good (vs {attacker_type})")
 
+    # Guiding Bolt: the next attack roll against the target, by anyone, has advantage
+    uses = target.feature_uses if isinstance(target.feature_uses, dict) else {}
+    if 'guided_until_round' in uses:
+        if target.combat_session.current_round <= uses.pop('guided_until_round'):
+            advantage = True
+            reasons.append("Advantage from Guiding Bolt")
+        target.save(update_fields=['feature_uses'])
+
     # Target active buff: Blur (attacks against target have disadvantage)
     if hasattr(target, 'has_buff') and target.has_buff('blur'):
         disadvantage = True

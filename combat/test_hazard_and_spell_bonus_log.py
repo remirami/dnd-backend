@@ -51,7 +51,8 @@ class HazardAndSpellBonusTests(TestCase):
         self.assertTrue(response.data['hazards_applied'][0]['save_success'])
         self.assertEqual(response.data['current_hp'], 30)
 
-    def test_agonizing_blast_bonus_is_shown_in_the_log(self):
+    @patch('combat.spell_attacks.roll_d20', return_value=(15, ''))
+    def test_agonizing_blast_bonus_is_shown_in_the_log(self, _roll):
         CharacterSpell.objects.create(character=self.hero.character, name='Eldritch Blast', level=0)
         response = self.client.post(f'/api/combat/sessions/{self.session.id}/cast_spell/', {
             'caster_id': self.hero.id, 'target_id': self.enemy.id,

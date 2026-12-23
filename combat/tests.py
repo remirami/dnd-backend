@@ -1,3 +1,5 @@
+from unittest import mock
+
 from django.contrib.auth.models import User
 from django.test import TestCase
 from rest_framework import status
@@ -451,21 +453,22 @@ class CombatAPITests(TestCase):
         self.combat_session.current_turn_index = 0
         self.combat_session.save()
 
-        # Cast without damage_string: backend should resolve 4d10 for lvl 20
-        response = self.client.post(
-            f'/api/combat/sessions/{self.combat_session.id}/cast_spell/',
-            {
-                'caster_id': p_warlock.id,
-                'target_id': p_target.id,
-                'spell_name': 'Eldritch Blast',
-                'spell_level': 0,
-            },
-            format='json'
-        )
+        # Cast without damage_string: backend should resolve 4 beams of 1d10 for lvl 20
+        with mock.patch('combat.spell_attacks.roll_d20', return_value=(15, '')):
+            response = self.client.post(
+                f'/api/combat/sessions/{self.combat_session.id}/cast_spell/',
+                {
+                    'caster_id': p_warlock.id,
+                    'target_id': p_target.id,
+                    'spell_name': 'Eldritch Blast',
+                    'spell_level': 0,
+                },
+                format='json'
+            )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        # 4d10 produces damage between 4 and 40 (or 80 on critical)
+        # 4d10 produces damage between 4 and 40
         self.assertGreaterEqual(response.data['damage'], 4)
-        self.assertLessEqual(response.data['damage'], 80)
+        self.assertLessEqual(response.data['damage'], 40)
         self.assertIn('eldritch blast', response.data['message'].lower())
 
     def test_saving_throw(self):

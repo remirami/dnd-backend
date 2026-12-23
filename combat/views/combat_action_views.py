@@ -33,6 +33,16 @@ from combat.serializers import (
     CombatSessionSerializer,
     SpellRequestSerializer,
 )
+from combat.spell_attacks import (
+    attack_kind,
+    critical_dice,
+    curse_damage,
+    roll_spell_attack,
+    sanctuary_stops,
+    share_attacks,
+    shield_deflects,
+    split_attacks,
+)
 from combat.utils import calculate_attack_roll, calculate_damage, calculate_saving_throw, check_hit, roll_d20
 
 logger = logging.getLogger('combat')
@@ -851,7 +861,7 @@ class CombatActionMixin:
                 adv_reasons.append(f"Improved Critical ({roll} >= {crit_threshold})")
                 attack_breakdown += f" | 🎯 Improved Critical ({roll} >= {crit_threshold})"
         else:
-            hit = check_hit(attack_total, target_ac)
+            hit = roll != 1 and check_hit(attack_total, target_ac)
             critical = False
 
         # Ranger Level 20 Foe Slayer: can turn a miss into a hit against favored enemy
@@ -869,19 +879,10 @@ class CombatActionMixin:
             critical = True
 
         # 5e Sanctuary ward: attacker must make a Wisdom saving throw or attack is thwarted
-        if hit and hasattr(target, 'has_buff') and target.has_buff('sanctuary') and not attacker.is_incapacitated():
-            sanctuary_buff = target.get_buff('sanctuary')
-            s_dc = 13
-            if sanctuary_buff and sanctuary_buff.get('caster_id'):
-                s_caster = session.participants.filter(id=sanctuary_buff['caster_id']).first()
-                if s_caster and hasattr(s_caster, 'get_spell_save_dc'):
-                    s_dc = s_caster.get_spell_save_dc() or 13
-            w_roll, _ = roll_d20()
-            w_mod = attacker.get_ability_modifier('WIS')
-            w_total = w_roll + w_mod
-            if w_total < s_dc:
-                hit = False
-                attack_breakdown += f" | 🛡️ Sanctuary: Failed WIS save ({w_total} vs DC {s_dc}) — attack thwarted!"
+        warded = sanctuary_stops(session, attacker, target) if hit else None
+        if warded:
+            hit = False
+            attack_breakdown += f" | {warded}"
 
         # Bard (College of Lore): Cutting Words reaction reduces attack roll
         cw_bard_id = request.data.get('cutting_words_bard_id')
@@ -904,46 +905,9 @@ class CombatActionMixin:
 
 
         # 5e Defensive Reaction: Shield spell (+5 AC turns hit into a miss)
-        if hit and not critical and hasattr(target, 'can_use_reaction') and target.can_use_reaction() and not target.is_incapacitated():
-            has_shield = False
-            if target.participant_type == 'enemy':
-                spell_uses = getattr(target, 'spell_uses_remaining', {}) or {}
-                if spell_uses.get('Shield', 0) > 0 or spell_uses.get('shield', 0) > 0:
-                    has_shield = True
-                elif target.has_trait('shield_spell') or target.has_trait('shield'):
-                    has_shield = True
-                else:
-                    enemy_res = target.resolve_enemy()
-                    if enemy_res and (
-                        enemy_res.actions.filter(name__iexact='shield').exists() or
-                        enemy_res.abilities.filter(name__icontains='shield').exists()
-                    ):
-                        has_shield = True
-            elif target.feature_uses and target.feature_uses.get('can_cast_shield'):
-                has_shield = True
-
-            if has_shield and attack_total < target_ac + 5:
-                target.use_reaction()
-                if not isinstance(target.feature_uses, dict):
-                    target.feature_uses = {}
-                target.feature_uses['shield_spell_active'] = True
-                target.save(update_fields=['reaction_used', 'feature_uses'])
-                target_ac += 5
-                hit = False
-
-                try:
-                    CombatAction.objects.create(
-                        combat_session=session,
-                        actor=target,
-                        action_type='reaction',
-                        attack_name='Shield',
-                        is_reaction=True,
-                        round_number=session.current_round,
-                        turn_number=session.current_turn_index,
-                        description=f"⚡ {target.get_name()} casts Shield as a reaction! The shimmering magical barrier (+5 AC) deflects {attacker.get_name()}'s attack!"
-                    )
-                except Exception:
-                    pass
+        if hit and not critical and shield_deflects(session, attacker, target, attack_total, target_ac):
+            target_ac += 5
+            hit = False
 
         # Calculate damage if hit or graze
         damage_amount = 0
@@ -2303,12 +2267,22 @@ class CombatActionMixin:
         if save_type and not save_dc:
             save_dc = caster.get_spell_save_dc() or 13
 
+        # Spells such as Fire Bolt need an attack roll, and some make several attacks
+        spell_attack = attack_kind(caster, rule_def, clean_spell_name) if targets and not is_healing else None
+        shard = hit_damage if spell_attack else None  # Ice Knife: the attack is for the shard, not the burst
+        attack_formula = shard[0] if shard else damage_string
+        attack_count = 1
+        if spell_attack:
+            attack_count, attack_formula = split_attacks(clean_spell_name, attack_formula, spell_level)
+            attack_shares = share_attacks(attack_count, [primary_target] if shard else targets)
+
         # Roll base damage/healing once (5e rules: AoE rolls damage once and applies to all affected)
         base_damage = 0
-        if damage_string:
+        base_formula = attack_formula if spell_attack and not shard else damage_string
+        if base_formula:
             if metamagic == 'empowered':
                 from combat.sorcery import apply_empowered_spell_reroll
-                m_dice = re.match(r'(\d+)d(\d+)', damage_string.strip())
+                m_dice = re.match(r'(\d+)d(\d+)', base_formula.strip())
                 if m_dice:
                     d_count, d_sides = int(m_dice.group(1)), int(m_dice.group(2))
                     initial_rolls = [random.randint(1, d_sides) for _ in range(d_count)]
@@ -2317,9 +2291,9 @@ class CombatActionMixin:
                     base_damage = new_sum
                     empowered_annotation = emp_note
                 else:
-                    base_damage, _ = calculate_damage(damage_string, 0, False)
+                    base_damage, _ = calculate_damage(base_formula, 0, False)
             else:
-                base_damage, _ = calculate_damage(damage_string, 0, False)
+                base_damage, _ = calculate_damage(base_formula, 0, False)
 
         # Caster-side damage bonuses, noted in every target's combat log line
         caster_rider_str = ""
@@ -2331,16 +2305,6 @@ class CombatActionMixin:
             if ea_bonus > 0:
                 base_damage += ea_bonus
                 caster_rider_str += f" [{ea_annot}]"
-
-        # Warlock (Eldritch Invocation): Agonizing Blast adds CHA mod to Eldritch Blast
-        if clean_spell_name == 'eldritch blast' and base_damage > 0:
-            from combat.feats_and_invocations import apply_agonizing_blast_bonus
-            m_eb = re.match(r'(\d+)d10', (damage_string or '').strip())
-            eb_beams = int(m_eb.group(1)) if m_eb else 1
-            ab_bonus, ab_annot = apply_agonizing_blast_bonus(caster, clean_spell_name, beam_count=eb_beams)
-            if ab_bonus > 0:
-                base_damage += ab_bonus
-                caster_rider_str += f" [{ab_annot}]"
 
         if is_healing and rule_def.get('healing_adds_modifier'):
             from combat.srd_casting import spellcasting_modifier
@@ -2364,6 +2328,9 @@ class CombatActionMixin:
             t_healing = 0
             t_cond = None
             concentration_broken = False
+            attack_rolls = []
+            attack_hit = None  # stays None for spells without an attack roll
+            shard_damage = None
 
             # Dedicated 5e Toll the Dead calculation (1d8 necrotic if uninjured, 1d12 necrotic if injured)
             if clean_spell_name == 'toll the dead':
@@ -2378,7 +2345,50 @@ class CombatActionMixin:
             rider_str = caster_rider_str
             # Each part of the damage is resisted on its own
             damage_parts = None
-            if damage2:
+            if spell_attack and t.pk in attack_shares:
+                attack_rolls = [
+                    roll_spell_attack(session, caster, t, spell_attack, clean_spell_name)
+                    for _ in range(attack_shares[t.pk])
+                ]
+                hits = [a for a in attack_rolls if a['hit']]
+                attack_hit = bool(hits)
+                if shard:
+                    shard_damage = sum(
+                        calculate_damage(attack_formula, 0, a['critical'])[0] for a in hits)
+                    curse_parts = [part for a in hits for part in curse_damage(caster, t, a['critical'])]
+                elif hits:
+                    amount = 0
+                    for a in hits:
+                        # The first hit of the spell uses the roll that metamagic and features already changed
+                        amount += base_damage if base_damage else calculate_damage(attack_formula, 0, False)[0]
+                        amount += critical_dice(attack_formula) if a['critical'] else 0
+                        base_damage = 0
+                    if clean_spell_name == 'eldritch blast':
+                        from combat.feats_and_invocations import apply_agonizing_blast_bonus
+                        ab_bonus, ab_annot = apply_agonizing_blast_bonus(caster, clean_spell_name, len(hits))
+                        if ab_bonus > 0:
+                            amount += ab_bonus
+                            rider_str += f" [{ab_annot}]"
+                    damage_parts = [(amount, spell_damage_type)]
+                    if damage2:
+                        extra = damage2_roll + (critical_dice(damage2[0]) if hits[0]['critical'] else 0)
+                        damage_parts.append((extra, damage2[1]))
+                    curse_parts = [part for a in hits for part in curse_damage(caster, t, a['critical'])]
+                    current_base_damage = sum(part[0] for part in damage_parts)
+                else:
+                    curse_parts = []
+                    rider_str = ''
+                    # Acid Arrow splashes for half of its damage when it misses
+                    current_base_damage = base_damage // 2 if clean_spell_name == 'acid arrow' else 0
+                for curse_amount, curse_type, curse_name in curse_parts:
+                    if not shard:
+                        damage_parts.append((curse_amount, curse_type))
+                        current_base_damage += curse_amount
+                    rider_str += f" [{curse_name}: +{curse_amount} {curse_type}]"
+            elif spell_attack and not shard:
+                attack_hit = False  # there were fewer rays or beams than targets
+                current_base_damage = 0
+            elif damage2:
                 damage_parts = [(current_base_damage, spell_damage_type), (damage2_roll, damage2[1])]
                 current_base_damage += damage2_roll
             if rule_def.get('after_hit'):
@@ -2493,11 +2503,13 @@ class CombatActionMixin:
                     if damage_parts and t_save_success:
                         from combat.combat_ai import _split_half
                         damage_parts = _split_half(damage_parts)
-                    if hit_damage and t == primary_target:  # the shard hits before the burst
-                        shard, _ = calculate_damage(hit_damage[0], 0, False)
-                        damage_parts = [(shard, hit_damage[1]), (t_damage, spell_damage_type)]
-                        t_damage += shard
-                        rider_str += f" [{shard} {hit_damage[1]} from the hit]"
+                    if shard_damage:  # the shard hits before the burst
+                        damage_parts = [
+                            (shard_damage, hit_damage[1]), (t_damage, spell_damage_type),
+                            *(part[:2] for part in curse_parts),
+                        ]
+                        t_damage = sum(part[0] for part in damage_parts)
+                        rider_str += f" [{shard_damage} {hit_damage[1]} from the hit]"
                     if t_damage > 0:
                         _new_hp, concentration_broken = t.take_damage(
                             t_damage, damage_type=spell_damage_type, is_critical=False, damage_parts=damage_parts,
@@ -2517,7 +2529,10 @@ class CombatActionMixin:
                                 rider_str += f" [Dark One's Blessing: +{thp_g} Temp HP]"
             elif current_base_damage > 0:
                 t_damage = current_base_damage
-                _new_hp, concentration_broken = t.take_damage(t_damage, damage_type=spell_damage_type, is_critical=False)
+                _new_hp, concentration_broken = t.take_damage(
+                    t_damage, damage_type=spell_damage_type, damage_parts=damage_parts,
+                    is_critical=any(a['critical'] for a in attack_rolls),
+                )
                 if getattr(t, 'last_relentless_endurance_triggered', False):
                     rider_str += " [Relentless Endurance: Kept at 1 HP]"
                 if getattr(t, 'last_relentless_rage_triggered', False):
@@ -2595,14 +2610,15 @@ class CombatActionMixin:
                     pushed_str = f" and was blasted 10 ft away by {blast_source} to ({new_x} ft, {new_y} ft)"
 
             # Apply spell post-effects (e.g. Shocking Grasp reaction prevention, Ray of Frost speed reduction)
+            took_effect = t_save_success is False or (not save_type and attack_hit is not False)
             from combat.spell_rules import apply_spell_post_effects
-            post_effects = apply_spell_post_effects(caster, t, spell_name, hit_or_save_failed=(t_save_success is False or not save_type))
+            post_effects = apply_spell_post_effects(caster, t, spell_name, hit_or_save_failed=took_effect)
             if post_effects:
                 rider_str += f" [{' '.join(post_effects)}]"
 
             # Auto-apply conditions from spell (if not healing, and save failed or no save)
             t_cond = None
-            if not is_healing and (t_save_success is False or not save_type):
+            if not is_healing and took_effect:
                 if clean_spell_name == 'sleep':
                     from combat.srd_casting import put_to_sleep
                     t_cond = put_to_sleep(t, save_dc)
@@ -2645,6 +2661,11 @@ class CombatActionMixin:
                 "save_roll": t_save_roll,
                 "save_total": t_save_total,
                 "save_success": t_save_success,
+                "hit": attack_hit,
+                "critical": any(a['critical'] for a in attack_rolls),
+                "attack_rolls": [
+                    {key: a[key] for key in ('roll', 'total', 'ac', 'hit', 'critical', 'text')} for a in attack_rolls
+                ],
                 "damage": t_damage,
                 "healing": t_healing,
                 "concentration_broken": concentration_broken,
@@ -2685,9 +2706,16 @@ class CombatActionMixin:
                 save_str = f" (rolled {t_save_total} vs DC {save_dc} - {'SAVED' if t_save_success else 'FAILED'})" if save_type else ""
                 dmg_type_str = f" {spell_damage_type}" if spell_damage_type else ""
                 t_desc = f"{caster.get_name()} casts {spell_name} on {t.get_name()} for {t_damage}{dmg_type_str} damage{save_str}{pushed_str}{resist_str}{cond_str}{rider_str}"
+            elif attack_hit is False and not save_type:
+                t_desc = f"{caster.get_name()} casts {spell_name} on {t.get_name()} and misses{rider_str}"
             else:
                 save_str = f" (rolled {t_save_total} vs DC {save_dc} - SAVED, 0 damage)" if save_type else ""
                 t_desc = f"{caster.get_name()} casts {spell_name} on {t.get_name()}{save_str}{pushed_str}{cond_str}{rider_str}"
+
+            if attack_rolls:
+                t_desc += f" [Attack: {'; '.join(a['text'] for a in attack_rolls)}]"
+            # The log has room for one roll, so with several it's the best one
+            shown = max(attack_rolls, key=lambda a: (a['hit'], a['critical'], a['total'])) if attack_rolls else {}
 
             act = CombatAction.objects.create(
                 combat_session=session,
@@ -2695,6 +2723,13 @@ class CombatActionMixin:
                 target=t,
                 action_type='spell',
                 attack_name=spell_name,
+                attack_roll=shown.get('roll'),
+                attack_modifier=shown.get('modifier'),
+                attack_total=shown.get('total'),
+                hit=attack_hit,
+                critical=shown.get('critical', False),
+                is_advantage=shown.get('advantage', False),
+                is_disadvantage=shown.get('disadvantage', False),
                 damage_amount=t_damage if t_damage > 0 else None,
                 save_type=save_type if save_type else None,
                 save_dc=save_dc,
@@ -2934,6 +2969,9 @@ class CombatActionMixin:
             "save_roll": first_tr.get("save_roll"),
             "save_total": first_tr.get("save_total"),
             "save_success": first_tr.get("save_success"),
+            "hit": first_tr.get("hit"),
+            "critical": first_tr.get("critical", False),
+            "attack_rolls": first_tr.get("attack_rolls", []),
             "damage": first_tr.get("damage", 0),
             "damage_type": spell_damage_type,
             "condition_applied": first_tr.get("condition_applied"),
