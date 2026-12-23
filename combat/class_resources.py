@@ -67,6 +67,9 @@ def restore_after_rest(participant, is_long_rest):
     uses['second_wind_used'] = False
     uses['is_raging'] = False
     uses['relentless_rage_dc'] = 10
+    from combat.srd_class_features import LONG_REST_USES
+    for key in ('innate_sorcery_until', 'superior_defense', *(LONG_REST_USES if is_long_rest else ())):
+        uses.pop(key, None)
     if is_long_rest:
         uses['arcane_recovery_used'] = False
         uses['natural_recovery_used'] = False

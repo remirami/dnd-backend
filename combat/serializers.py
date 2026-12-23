@@ -190,6 +190,9 @@ class CombatParticipantSerializer(serializers.ModelSerializer):
             char_features = instance.character.features.all()
             srd_5_2 = instance.uses_srd_5_2()
             data['uses_srd_5_2'] = srd_5_2
+            if srd_5_2:
+                from combat.srd_class_features import describe
+                data.update(describe(instance))
             
             # Paladin features
             is_paladin = instance.is_paladin()

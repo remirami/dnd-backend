@@ -284,11 +284,12 @@ class CombatActionMixin:
                 last_s_roll = 10
                 last_s_total = 10
 
+                from combat import srd_class_features as class_features
                 from combat.condition_effects import is_auto_fail_save
                 from combat.monster_effects import inflict_conditions
 
                 for cur_target in aoe_targets:
-                    save_mod = cur_target.get_save_modifier(save_ability)
+                    save_mod = cur_target.get_save_modifier(save_ability) + cur_target.get_aura_of_protection_bonus()
                     if is_auto_fail_save(cur_target, save_ability):
                         saved = False
                         s_roll = 1
@@ -305,10 +306,12 @@ class CombatActionMixin:
                         if used_lr:
                             lr_note = " 🛡️ [Legendary Resistance Used!]"
 
-                    target_damage = (damage_amount // 2) if (saved and matched_action.half_damage_on_save) else (0 if saved else damage_amount)
+                    share = class_features.damage_share(
+                        cur_target, save_ability, saved, matched_action.half_damage_on_save)
+                    target_damage = int(damage_amount * share)
                     _new_hp, concentration_broken = cur_target.take_damage(
                         target_damage, damage_type=dmg_type, is_critical=False,
-                        damage_parts=(_split_half(damage_parts) if saved else damage_parts) if target_damage else None)
+                        damage_parts=(_split_half(damage_parts) if share < 1 else damage_parts) if target_damage else None)
                     fort_note = ""
                     if getattr(cur_target, 'last_undead_fortitude_triggered', False):
                         f_info = getattr(cur_target, 'undead_fortitude_details', {}) or {}
@@ -420,6 +423,14 @@ class CombatActionMixin:
         adv_reasons = []
         disadv_reasons = []
         extra_info = []
+
+        from combat import srd_class_features as class_features
+        feature_notes = []  # for the combat log
+        try:
+            cunning_strikes = class_features.requested_cunning_strikes(attacker, request.data)
+            brutal_strikes = class_features.requested_brutal_strikes(attacker, request.data, use_ability)
+        except class_features.FeatureError as error:
+            return Response({"error": str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
         # Ranger Favored Enemy detection
         is_favored = False
@@ -621,6 +632,10 @@ class CombatActionMixin:
             advantage = True
             adv_reasons.append("Target is Reckless")
 
+        for reason in class_features.attack_advantage(attacker, target):
+            advantage = True
+            adv_reasons.append(reason)
+
         # 5e Grappler Feat: Advantage on attack rolls against a creature you are grappling
         if attacker.has_grappler_feat() and target.grappled_by_id == attacker.id:
             advantage = True
@@ -743,6 +758,16 @@ class CombatActionMixin:
                     advantage = True
                     adv_reasons.append("Favorable Wind")
 
+        if brutal_strikes and disadvantage:
+            feature_notes.append("No Brutal Strike: the attack has disadvantage")
+            brutal_strikes = []
+        if advantage and (brutal_strikes or class_features.is_elusive(target)):
+            # A Brutal Strike gives up its advantage, and nothing has advantage against an Elusive target
+            advantage = False
+            adv_reasons.clear()
+        if brutal_strikes:
+            class_features.start_brutal_strike(attacker)
+
         # 5e Advantage / Disadvantage resolution: if both are present, they cancel out
         final_advantage = bool(advantage and not disadvantage)
         final_disadvantage = bool(disadvantage and not advantage)
@@ -781,6 +806,11 @@ class CombatActionMixin:
         if hasattr(attacker, 'has_buff') and attacker.has_buff('magic weapon'):
             other_modifiers += 1
             adv_reasons.append("Magic Weapon (+1)")
+
+        sundering = class_features.sundering_bonus(attacker, target)
+        if sundering:
+            other_modifiers += sundering
+            adv_reasons.append(f"Sundering Blow (+{sundering})")
 
         # Paladin Sacred Weapon: add Charisma modifier to attack rolls
         if attacker.feature_uses and attacker.feature_uses.get('sacred_weapon_active'):
@@ -931,6 +961,8 @@ class CombatActionMixin:
                 attack_damage_type = equipped_weapon.damage_type
             elif not equipped_weapon:
                 attack_damage_type = 'bludgeoning'
+                if class_features.has(attacker, 'Empowered Strikes'):
+                    attack_damage_type = class_features.best_type(target, ('bludgeoning', 'force'))
         elif matched_action and matched_action.damage_rolls.exists():
             first_dr = matched_action.damage_rolls.first()
             if first_dr and first_dr.damage_type:
@@ -1050,6 +1082,7 @@ class CombatActionMixin:
                     pass
 
             # Rogue: Sneak Attack
+            sneak_attacked = False
             wants_sa = request.data.get('use_sneak_attack', True)
             if wants_sa and attacker.is_rogue() and not attacker.feature_uses.get('sneak_attack_used_this_turn'):
                 is_finesse = getattr(equipped_weapon, 'finesse', False)
@@ -1079,6 +1112,9 @@ class CombatActionMixin:
                 if is_finesse_or_ranged and has_sneak_condition:
                     rogue_lvl = attacker.character.level or 1
                     sa_dice = max(1, (rogue_lvl + 1) // 2)
+                    # Cunning Strike gives up dice before they're rolled
+                    sa_dice -= sum(class_features.CUNNING_STRIKES[name][0] for name in cunning_strikes)
+                    sneak_attacked = True
                     if critical:
                         sa_dice *= 2
                     sa_rolls = [random.randint(1, 6) for _ in range(sa_dice)]
@@ -1103,7 +1139,8 @@ class CombatActionMixin:
             if hit and hasattr(attacker, 'has_buff'):
                 if attacker.has_buff("hunter's mark") and _is_quarry(attacker, target, "hunter's mark"):
                     hm_dice = 2 if critical else 1
-                    hm_rolls = [random.randint(1, 6) for _ in range(hm_dice)]
+                    hm_sides = 10 if class_features.has(attacker, 'Foe Slayer') else 6
+                    hm_rolls = [random.randint(1, hm_sides) for _ in range(hm_dice)]
                     hm_dmg = sum(hm_rolls)
                     damage_amount += hm_dmg
                     if attacker.uses_srd_5_2():
@@ -1152,6 +1189,16 @@ class CombatActionMixin:
                     damage_breakdown += f" | 🎯 Favored Enemy ({f_type_str})"
                     extra_info.append(f"Favored Enemy ({f_type_str})")
 
+            riders = class_features.extra_hit_damage(attacker, target, critical, is_melee, use_ability)
+            if brutal_strikes:
+                riders.append((class_features.brutal_strike_damage(attacker, critical), None, 'Brutal Strike'))
+            for rider_amount, rider_type, rider_name in riders:
+                damage_amount += rider_amount
+                if rider_type:
+                    extra_damage.append((rider_amount, rider_type))
+                damage_breakdown += f" | ⚔️ {rider_name} (+{rider_amount}{' ' + rider_type if rider_type else ''})"
+                feature_notes.append(f"{rider_name} (+{rider_amount})")
+
             if extra_damage:
                 # Each type is resisted on its own
                 base = damage_amount - sum(amount for amount, _ in typed_damage + extra_damage)
@@ -1170,6 +1217,17 @@ class CombatActionMixin:
                 damage_breakdown += f" | 🧟 Undead Fortitude: Remained at 1 HP! (rolled {fort_info.get('total', 0)} vs DC {fort_info.get('dc', 0)})"
             if getattr(target, 'last_death_ward_triggered', False):
                 damage_breakdown += " | 🛡️ Death Ward: Ward broke and kept target at 1 HP!"
+
+            effect_notes = []
+            if brutal_strikes:
+                effect_notes += class_features.brutal_strike_effects(session, attacker, target, brutal_strikes)
+            if cunning_strikes and sneak_attacked:
+                effect_notes += class_features.cunning_strike_effects(session, attacker, target, cunning_strikes)
+            elif cunning_strikes:
+                effect_notes.append('No Cunning Strike: this hit had no Sneak Attack')
+            for effect_note in effect_notes:
+                damage_breakdown += f" | {effect_note}"
+            feature_notes += effect_notes
 
             # Warlock (Fiend Patron): Dark One's Blessing
             if _new_hp <= 0:
@@ -1257,6 +1315,7 @@ class CombatActionMixin:
                 mastery_res = mastery_hit_res
             damage_amount = damage_dealt  # what the target really took
         else:
+            class_features.missed(attacker, target)
             # 2024 Weapon Mastery: Graze (Deal ability modifier damage on miss)
             from combat.weapon_mastery import apply_mastery_on_miss
             graze_res = apply_mastery_on_miss(
@@ -1299,6 +1358,7 @@ class CombatActionMixin:
             is_advantage=final_advantage,
             is_disadvantage=final_disadvantage,
             description=f"{roll_annotation} | {attack_breakdown}" + (f" | {damage_breakdown}" if (not hit and damage_breakdown) else "")
+                + ''.join(f" | {note}" for note in feature_notes)
                 + resistance_note
         )
         
@@ -1322,7 +1382,7 @@ class CombatActionMixin:
         fresh_session = self.get_queryset().get(pk=session.pk)
         session_data = self.get_serializer(fresh_session).data if hasattr(self, 'get_serializer') else CombatSessionSerializer(fresh_session).data
 
-        extra_info = extra_info or []
+        extra_info = (extra_info or []) + feature_notes
         if smite_total:
             extra_info.append(f"Divine Smite (+{smite_total} Radiant)")
         if sa_total:
@@ -1465,6 +1525,9 @@ class CombatActionMixin:
             'expeditious retreat', 'magic weapon'
         }
         clean_spell_name = spell_name.strip().lower()
+        from combat import srd_class_features as class_features
+        if save_dc:  # the website sends the DC on the character sheet
+            save_dc += class_features.spell_dc_bonus(caster)
 
         # The SRD 5.2.1 decides how its spells work, whatever the website sent
         from combat.spell_rules import SPELL_RULES
@@ -1824,6 +1887,14 @@ class CombatActionMixin:
             if problem:
                 return Response({"error": problem}, status=status.HTTP_400_BAD_REQUEST)
 
+        try:
+            spell_features = class_features.SpellFeatures(
+                caster, spell_obj, spell_level, is_cantrip=spell_level == 0 or bool(spell_obj and spell_obj.level == 0),
+                is_healing=bool(rule_def.get('healing') if is_srd_spell else is_healing), targets=targets,
+                overchannel=request.data.get('overchannel'))
+        except class_features.FeatureError as error:
+            return Response({"error": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
         # 5e Counterspell Reaction Interception
         counter_req = request.data.get('counterspell')
         if counter_req:
@@ -1922,7 +1993,9 @@ class CombatActionMixin:
                 if t.id not in target_darts:
                     target_darts[t.id] = {"target": t, "dart_rolls": []}
                 # 5e: Each dart deals 1d4 + 1 force damage
-                roll_dmg, _ = calculate_damage("1d4+1", 0, False)
+                roll_dmg = spell_features.roll("1d4+1", calculate_damage("1d4+1", 0, False)[0])
+                if t is targets[0] and not any(d["dart_rolls"] for d in target_darts.values()):
+                    roll_dmg += spell_features.bonus  # one damage roll
                 target_darts[t.id]["dart_rolls"].append(roll_dmg)
 
             target_results = []
@@ -2001,6 +2074,7 @@ class CombatActionMixin:
             else:
                 total_all_dmg = sum(tr["damage"] for tr in target_results)
                 desc = f"{caster.get_name()} casts Magic Missile, firing {total_missile_darts} darts across {len(target_darts)} targets for {total_all_dmg} force damage total"
+            desc = ' '.join([desc, *(f"[{note}]" for note in spell_features.after(damaged=True, healed_others=False))])
 
             # Decrement player character spell slots (prefer consuming created slots from Font of Magic)
             if caster.character and hasattr(caster.character, 'stats') and caster.character.stats:
@@ -2311,9 +2385,15 @@ class CombatActionMixin:
                     base_damage, _ = calculate_damage(base_formula, 0, False)
             else:
                 base_damage, _ = calculate_damage(base_formula, 0, False)
+            base_damage = spell_features.roll(base_formula, base_damage)
 
         # Caster-side damage bonuses, noted in every target's combat log line
         caster_rider_str = ""
+        if spell_features.maximum and base_damage:
+            caster_rider_str += f" [{'Supreme Healing' if is_healing else 'Overchannel'}: highest roll]"
+        if spell_features.bonus and base_damage and not is_healing:
+            base_damage += spell_features.bonus
+            caster_rider_str += f" [{spell_features.bonus_name}: +{spell_features.bonus}]"
 
         # Sorcerer (Draconic Sorcery): Elemental Affinity adds CHA mod to matching elemental spell damage
         if damage_string and not is_healing and base_damage > 0:
@@ -2326,7 +2406,7 @@ class CombatActionMixin:
         if is_healing and rule_def.get('healing_adds_modifier'):
             from combat.srd_casting import spellcasting_modifier
             base_damage += spellcasting_modifier(caster)
-        damage2_roll = calculate_damage(damage2[0], 0, False)[0] if damage2 else 0
+        damage2_roll = spell_features.roll(damage2[0], calculate_damage(damage2[0], 0, False)[0]) if damage2 else 0
         # Mass Heal has 700 hit points to give, to everyone in turn
         healing_pool = 700 if clean_spell_name == 'mass heal' else None
         if healing_pool or clean_spell_name == 'power word heal':
@@ -2377,7 +2457,8 @@ class CombatActionMixin:
                     amount = 0
                     for a in hits:
                         # The first hit of the spell uses the roll that metamagic and features already changed
-                        amount += base_damage if base_damage else calculate_damage(attack_formula, 0, False)[0]
+                        amount += base_damage if base_damage else spell_features.roll(
+                            attack_formula, calculate_damage(attack_formula, 0, False)[0])
                         amount += critical_dice(attack_formula) if a['critical'] else 0
                         base_damage = 0
                     if clean_spell_name == 'eldritch blast':
@@ -2395,8 +2476,11 @@ class CombatActionMixin:
                 else:
                     curse_parts = []
                     rider_str = ''
-                    # Acid Arrow splashes for half of its damage when it misses
-                    current_base_damage = base_damage // 2 if clean_spell_name == 'acid arrow' else 0
+                    # Acid Arrow splashes for half of its damage when it misses, and so do an Evoker's cantrips
+                    splashes = clean_spell_name == 'acid arrow' or spell_features.potent_cantrip
+                    current_base_damage = base_damage // 2 if splashes else 0
+                    if spell_features.potent_cantrip and current_base_damage:
+                        rider_str = ' [Potent Cantrip: half damage on a miss]'
                 for curse_amount, curse_type, curse_name in curse_parts:
                     if not shard:
                         damage_parts.append((curse_amount, curse_type))
@@ -2459,7 +2543,12 @@ class CombatActionMixin:
             elif save_type and save_dc:
                 # Metamagic: Careful Spell auto-succeeds for chosen/friendly targets
                 is_careful_protected = bool(metamagic == 'careful' and (t.id in careful_target_ids or t.participant_type == caster.participant_type))
-                if is_careful_protected:
+                if t.pk in spell_features.sculpted:
+                    t_save_roll = 20
+                    t_save_total = save_dc + 5
+                    t_save_success = True
+                    rider_str += " [Sculpt Spells: protected]"
+                elif is_careful_protected:
                     t_save_roll = 20
                     t_save_total = save_dc + 5
                     t_save_success = True
@@ -2471,7 +2560,7 @@ class CombatActionMixin:
                     t_save_success = False
                 else:
                     target_save_adv = False
-                    target_save_disadv = bool(metamagic == 'heightened')
+                    target_save_disadv = class_features.takes_staggered(t) or metamagic == 'heightened'
                     if metamagic == 'heightened':
                         rider_str += " [Heightened Spell: Disadvantage on Save]"
                     if save_type.upper() in ['INT', 'WIS', 'CHA'] and getattr(t, 'has_gnome_cunning', lambda: False)():
@@ -2486,7 +2575,8 @@ class CombatActionMixin:
                         target_save_adv = True
 
                     t_save_roll, _ = roll_d20(advantage=target_save_adv, disadvantage=target_save_disadv, lucky=getattr(t, 'has_lucky_trait', lambda: False)())
-                    save_mod = t.get_ability_modifier(save_type)
+                    # A monster's modifier comes from its stat block
+                    save_mod = (t.get_ability_modifier if t.character else t.get_save_modifier)(save_type)
                     prof_bonus = t.character.proficiency_bonus if t.character else 2
                     prof = t.is_proficient_in_save(save_type)
                     aura_bonus = getattr(t, 'get_aura_of_protection_bonus', lambda: 0)()
@@ -2513,11 +2603,14 @@ class CombatActionMixin:
                             rider_str += " [Legendary Resistance Used!]"
 
                 if current_base_damage > 0:
-                    if t_save_success:
-                        t_damage = (current_base_damage // 2) if half_on_save else 0
-                    else:
-                        t_damage = current_base_damage
-                    if damage_parts and t_save_success:
+                    share = class_features.damage_share(t, save_type.upper(), t_save_success, half_on_save)
+                    if t_save_success and spell_features.potent_cantrip:
+                        share = 0.5
+                        rider_str += " [Potent Cantrip: half damage]"
+                    if t.pk in spell_features.sculpted or (is_careful_protected and caster.uses_srd_5_2()):
+                        share = 0
+                    t_damage = int(current_base_damage * share)
+                    if damage_parts and share < 1:
                         from combat.combat_ai import _split_half
                         damage_parts = _split_half(damage_parts)
                     if shard_damage:  # the shard hits before the burst
@@ -2921,6 +3014,15 @@ class CombatActionMixin:
                 caster.attacks_remaining = 0
             caster.save(update_fields=['action_used', 'attacks_remaining'])
 
+        if any(t.pk == caster.pk for t in targets):
+            caster.refresh_from_db()  # the spell changed the caster too
+        feature_notes = spell_features.after(
+            damaged=any(tr['damage'] for tr in target_results),
+            healed_others=any(tr['healing'] for tr in target_results if tr['target_id'] != caster.pk))
+        if feature_notes and combat_actions:
+            combat_actions[0].description += ''.join(f' [{note}]' for note in feature_notes)
+            combat_actions[0].save(update_fields=['description'])
+
         # Action description summary
         if len(targets) > 1:
             total_dmg = sum(tr["damage"] for tr in target_results)
@@ -3043,8 +3145,9 @@ class CombatActionMixin:
             save_adv = True
         
         roll, roll_breakdown = roll_d20(advantage=save_adv, disadvantage=disadvantage, lucky=getattr(participant, 'has_lucky_trait', lambda: False)())
-        ability_mod = participant.get_ability_modifier(save_type)
         proficiency = participant.is_proficient_in_save(save_type)
+        # A monster's modifier comes from its stat block
+        ability_mod = (participant.get_ability_modifier if participant.character else participant.get_save_modifier)(save_type)
         aura_bonus = getattr(participant, 'get_aura_of_protection_bonus', lambda: 0)()
         magic_saves_bonus = participant.get_magic_item_bonuses().get('to_saves', 0) if hasattr(participant, 'get_magic_item_bonuses') else 0
         proficiency_bonus = participant.character.proficiency_bonus if participant.character else 2
@@ -3351,7 +3454,21 @@ class CombatActionMixin:
                 target = actor
         
         clean_name = feature_name.strip().lower()
-        
+
+        from combat import srd_class_features as class_features
+        try:
+            used = class_features.use_action(session, actor, target, clean_name, request.data)
+        except class_features.FeatureError as error:
+            return Response({"error": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+        if used:
+            message, extra = used
+            combat_action = CombatAction.objects.create(
+                combat_session=session, actor=actor, target=target, action_type='feature',
+                attack_name=class_features.ACTIONS[clean_name].name, hit=True,
+                damage_amount=extra.get('damage') or extra.get('actual_healed'),
+                round_number=session.current_round, turn_number=session.current_turn_index, description=message)
+            return Response({"message": message, **extra, "action": CombatActionSerializer(combat_action).data})
+
         if 'lay on hands' in clean_name:
             if target.participant_type == 'enemy':
                 return Response({"error": "Cannot use beneficial features on a hostile enemy."}, status=status.HTTP_400_BAD_REQUEST)
@@ -3457,6 +3574,8 @@ class CombatActionMixin:
             actor.save(update_fields=['bonus_action_used', 'feature_uses'])
             
             desc = f"{actor.get_name()} draws upon Second Wind, recovering {heal_amount} HP."
+            if class_features.has(actor, 'Tactical Shift'):
+                desc += f" Tactical Shift: they can move {class_features.give_free_movement(actor)} ft without provoking opportunity attacks."
             combat_action = CombatAction.objects.create(
                 combat_session=session,
                 actor=actor,
@@ -3529,6 +3648,9 @@ class CombatActionMixin:
                 rem = actor.get_rage_uses_remaining()
                 rem_str = "Unlimited" if rem >= 900 else f"{rem} left"
                 desc = f"🔥 {actor.get_name()} roars and enters a primal Rage! Resistance to Bludgeoning, Piercing, and Slashing damage; +{rage_bonus} melee damage with Strength. ({rem_str})"
+                ended = class_features.end_conditions_of_rage(actor)
+                if ended:
+                    desc += f" Mindless Rage: no longer {' or '.join(ended)}."
                 combat_action = CombatAction.objects.create(
                     combat_session=session,
                     actor=actor,
@@ -4809,7 +4931,9 @@ class CombatActionMixin:
         dist_moved = path_cost
 
         # Check Opportunity Attacks along the actual path traveled
-        is_disengaged = bool(participant.feature_uses and participant.feature_uses.get('disengaged'))
+        free_movement = (participant.feature_uses or {}).get('free_movement') or 0
+        moves_freely = path_cost <= free_movement  # such as after Withdraw: it doesn't provoke
+        is_disengaged = moves_freely or bool(participant.feature_uses and participant.feature_uses.get('disengaged'))
         oa_results = []
         mover_fell_unconscious = False
         mover_halted_by_sentinel = False
@@ -4822,6 +4946,8 @@ class CombatActionMixin:
 
         for enemy in enemies:
             if not enemy.can_use_reaction() or enemy.is_incapacitated():
+                continue
+            if (enemy.feature_uses or {}).get('no_opportunity_attacks'):  # Staggering Blow
                 continue
 
             # 5e Rules: A creature grappled by the mover is being dragged along and does not get an Opportunity Attack against the grappler
@@ -4930,8 +5056,11 @@ class CombatActionMixin:
         elif not mover_fell_unconscious:
             participant.position_x = target_x
             participant.position_y = target_y
-            participant.movement_used += dist_moved
-            participant.save(update_fields=['position_x', 'position_y', 'movement_used'])
+            if moves_freely:
+                participant.feature_uses['free_movement'] = free_movement - dist_moved
+            else:
+                participant.movement_used += dist_moved
+            participant.save(update_fields=['position_x', 'position_y', 'movement_used', 'feature_uses'])
             desc = f"{participant.get_name()} moved {dist_moved} ft to ({target_x} ft, {target_y} ft)."
 
             # 5e Grapple: Drag the grappled victim along with the grappler

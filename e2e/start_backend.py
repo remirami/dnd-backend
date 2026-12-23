@@ -25,10 +25,12 @@ from characters.models import (  # noqa: E402
     Character,
     CharacterBackground,
     CharacterClass,
+    CharacterItem,
     CharacterRace,
     CharacterSpell,
     CharacterStats,
 )
+from items.models import DamageType, ItemCategory, Weapon  # noqa: E402
 from spells.models import Spell  # noqa: E402
 
 HEROES = 8  # one for each fight, so that the fights can't affect each other
@@ -64,19 +66,33 @@ for name, level in (('Poison Spray', 0), ('Fire Bolt', 0), ('Chromatic Orb', 1),
     CharacterSpell.objects.create(
         character=caster, spell=Spell.objects.get(name=name), name=name, level=level, is_prepared=True)
 
-druid_class, _ = CharacterClass.objects.get_or_create(name='druid', defaults={'hit_dice': 'd8'})
-druid = Character.objects.create(
-    user=user, name='Tough Dara', level=5, character_class=druid_class, race=human, ruleset_version='2024')
-CharacterStats.objects.create(character=druid, wisdom=16, hit_points=5000, max_hit_points=5000, armor_class=10)
-for features in get_all_features_up_to_level('druid', 5, '2024').values():
-    for feature in features:
-        grant_feature(druid, feature, 'Druid')
+
+def srd_hero(name, class_name, **stats):
+    """A level 5 hero with every SRD 5.2 feature of their class."""
+    character_class, _ = CharacterClass.objects.get_or_create(name=class_name, defaults={'hit_dice': 'd8'})
+    hero = Character.objects.create(
+        user=user, name=name, level=5, character_class=character_class, race=human, ruleset_version='2024')
+    CharacterStats.objects.create(character=hero, hit_points=5000, max_hit_points=5000, armor_class=10, **stats)
+    for features in get_all_features_up_to_level(class_name, 5, '2024').values():
+        for feature in features:
+            grant_feature(hero, feature, class_name.title())
+    return hero
+
+
+druid = srd_hero('Tough Dara', 'druid', wisdom=16)
+rogue = srd_hero('Tough Rowan', 'rogue', dexterity=16)
+shortsword = Weapon.objects.create(
+    name='Shortsword', weapon_type='martial_melee', damage_dice='1d6', finesse=True,
+    damage_type=DamageType.objects.get_or_create(name='piercing')[0],
+    category=ItemCategory.objects.get_or_create(name='Weapon')[0])
+CharacterItem.objects.create(character=rogue, item=shortsword, is_equipped=True, equipment_slot='main_hand')
 
 (HERE / '.data.json').write_text(json.dumps({
     'token': str(RefreshToken.for_user(user).access_token),
     'heroes': heroes,
     'caster': caster.pk,
     'druid': druid.pk,
+    'rogue': rogue.pk,
     'monsters': dict(Enemy.objects.values_list('name', 'pk')),
 }))
 
