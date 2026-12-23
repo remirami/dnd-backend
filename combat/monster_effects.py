@@ -1,6 +1,7 @@
 """What a monster's action does to its target besides damage, and how long that lasts."""
 from django.utils import timezone
 
+from bestiary.models import Condition
 from combat.condition_effects import is_condition_immune
 from combat.utils import roll_d20
 
@@ -94,12 +95,22 @@ def repeat_saves(session, participant):
         if success:
             participant.conditions.remove(active[name])
             del save_ends[name]
+        becomes = '' if success else save.get('becomes', '')
+        if becomes:
+            del save_ends[name]
+            worse = Condition.objects.filter(name__iexact=becomes).first()
+            participant.conditions.remove(active[name])
+            if worse:
+                participant.conditions.add(worse)
+        if save.get('becomes') and success:
+            participant.feature_uses.pop('magically_asleep', None)
         CombatAction.objects.create(
             combat_session=session, actor=participant, action_type='other',
             round_number=session.current_round, turn_number=session.current_turn_index,
             description=(
                 f"{participant.get_name()} rolled {total} on a DC {save['dc']} {save['ability']} save against "
-                f"{save['source']} and is {'no longer' if success else 'still'} {name}."
+                f"{save['source']} and is "
+                f"{'no longer ' + name if success else 'now ' + becomes if becomes else 'still ' + name}."
             ),
         )
     participant.save(update_fields=['feature_uses'])

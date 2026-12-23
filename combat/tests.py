@@ -1297,24 +1297,24 @@ class SpellUpcastingTests(TestCase):
         self.assertEqual(scale_upcast_spell_damage('guiding bolt', '4d6 radiant', 1, 2), '5d6 radiant')
         self.assertEqual(scale_upcast_spell_damage('guiding bolt', '4d6 radiant', 1, 3), '6d6 radiant')
 
-        # Cure Wounds (base 1): 1d8 -> 2d8 @ lvl 2
-        self.assertEqual(scale_upcast_spell_damage('cure wounds', '1d8', 1, 2), '2d8')
+        # Cure Wounds (base 1): 2d8 -> 4d8 @ lvl 2
+        self.assertEqual(scale_upcast_spell_damage('cure wounds', '2d8', 1, 2), '4d8')
 
         # Scorching Ray (base 2): 6d6 (3 rays) -> 8d6 (4 rays) @ lvl 3, 10d6 (5 rays) @ lvl 4
         self.assertEqual(scale_upcast_spell_damage('scorching ray', '6d6 fire', 2, 2), '6d6 fire')
         self.assertEqual(scale_upcast_spell_damage('scorching ray', '6d6 fire', 2, 3), '8d6 fire')
         self.assertEqual(scale_upcast_spell_damage('scorching ray', '6d6 fire', 2, 4), '10d6 fire')
 
-        # Sleep (base 1): 5d8 -> 7d8 @ lvl 2, 9d8 @ lvl 3
-        self.assertEqual(scale_upcast_spell_damage('sleep', '5d8', 1, 2), '7d8')
-        self.assertEqual(scale_upcast_spell_damage('sleep', '5d8', 1, 3), '9d8')
+        # Heal (base 6): +10 hit points per level, and no more for a spell that doesn't scale
+        self.assertEqual(scale_upcast_spell_damage('heal', '70', 6, 8), '90')
+        self.assertEqual(scale_upcast_spell_damage('finger of death', '7d8+30', 7, 9), '7d8+30')
 
-        # Spiritual Weapon (base 2): +1d8 per 2 slot levels above 2nd
+        # Spiritual Weapon (base 2): +1d8 per slot level above 2nd
         self.assertEqual(scale_upcast_spell_damage('spiritual weapon', '1d8 force', 2, 2), '1d8 force')
-        self.assertEqual(scale_upcast_spell_damage('spiritual weapon', '1d8 force', 2, 3), '1d8 force')
-        self.assertEqual(scale_upcast_spell_damage('spiritual weapon', '1d8 force', 2, 4), '2d8 force')
-        self.assertEqual(scale_upcast_spell_damage('spiritual weapon', '1d8 force', 2, 5), '2d8 force')
-        self.assertEqual(scale_upcast_spell_damage('spiritual weapon', '1d8 force', 2, 6), '3d8 force')
+        self.assertEqual(scale_upcast_spell_damage('spiritual weapon', '1d8 force', 2, 3), '2d8 force')
+        self.assertEqual(scale_upcast_spell_damage('spiritual weapon', '1d8 force', 2, 4), '3d8 force')
+        self.assertEqual(scale_upcast_spell_damage('spiritual weapon', '1d8 force', 2, 5), '4d8 force')
+        self.assertEqual(scale_upcast_spell_damage('spiritual weapon', '1d8 force', 2, 6), '5d8 force')
 
         # Disintegrate (base 6): 10d6+40 -> 13d6+40 @ lvl 7
         self.assertEqual(scale_upcast_spell_damage('disintegrate', '10d6+40 force', 6, 7), '13d6+40 force')

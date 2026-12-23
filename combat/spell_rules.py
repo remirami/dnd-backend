@@ -6,7 +6,11 @@ Provides declarative rules definitions for SRD 5.2 5e spells, including:
 - Range and target constraints (e.g., humanoid only, no undead healing)
 - Post-cast riders (e.g., Shocking Grasp reaction denial, Ray of Frost speed reduction)
 - Bonus action / Reaction classifications
+
+The dice, saves, ranges and casting times of the SRD 5.2.1 spells come from
+spells/data/srd_5_2_spells.json, which overrides what this file says about them.
 """
+from spells.srd_spells import RENAMED_SPELLS, load_srd_spells
 
 SPELL_RULES = {
     # Cantrips
@@ -1116,51 +1120,57 @@ SPELL_RULES = {
 
 
 
-# 2024 Specific Revisions (Backward compatible: only used when ruleset='2024')
-SPELL_RULES_2024 = {
-    'cure wounds': {
-        'base_level': 1,
-        'range': 'Touch',
-        'is_healing': True,
-        'healing': '2d8',
-        'no_undead_or_construct': True,
-    },
-    'healing word': {
-        'base_level': 1,
-        'range': '60 feet',
-        'is_healing': True,
-        'healing': '2d4',
-        'is_bonus_action': True,
-        'no_undead_or_construct': True,
-    },
-    'mass cure wounds': {
-        'base_level': 5,
-        'range': '60 feet',
-        'is_healing': True,
-        'healing': '5d8',
-        'no_undead_or_construct': True,
-    },
-    'true strike': {
-        'range': 'Self',
-        'requires_attack_roll': True,
-        'attack_type': 'melee_spell',
-        'damage_type': 'radiant',
-        'damage': '1d6 radiant',
-        'description': 'Attack made with your spellcasting ability modifier, dealing extra radiant damage.',
-    },
-}
+# What the SRD 5.2.1 decides about a spell. Anything else in SPELL_RULES (such as a reduced speed)
+# is kept when a spell gets its SRD 5.2.1 numbers.
+_SRD_DECIDES = (
+    'attack_type', 'burst', 'damage', 'damage2', 'damage_type', 'description', 'half_on_save',
+    'healing', 'is_bonus_action', 'is_healing', 'no_undead_or_construct', 'no_undead_or_immune',
+    'radius', 'requires_attack_roll', 'requires_concentration', 'requires_saving_throw',
+    'save_type', 'upcast_dice_count',
+)
+# Conditions that these spells had in SRD 5.1 but don't have in SRD 5.2.1
+_NO_LONGER_INFLICT = {'poison spray', 'ray of enfeeblement'}
 
-def get_spell_rule(spell_name, ruleset='2014'):
-    """
-    Retrieve rule definition for a spell by name (case-insensitive).
-    Backward-compatible: if ruleset is '2024', checks SPELL_RULES_2024 first.
-    """
+
+def _use_srd_5_2(rules):
+    """Give every SRD 5.2.1 spell in `rules` its SRD 5.2.1 numbers, and add the missing ones."""
+    for old_name in RENAMED_SPELLS:
+        rules.pop(old_name.lower(), None)
+    for spell in load_srd_spells():
+        name = spell['name'].lower()
+        rule = {key: value for key, value in rules.get(name, {}).items() if key not in _SRD_DECIDES}
+        mechanics = spell['mechanics']
+        rule.update(mechanics)
+        rule.update({
+            'srd': True,
+            'name': spell['name'],
+            'base_level': spell['level'],
+            'level': spell['level'],
+            'range': spell['range'],
+            'requires_concentration': spell['concentration'],
+            'is_bonus_action': spell['casting_time'].startswith('1 bonus action'),
+            'upcast_dice_count': mechanics.get('upcast_dice') or mechanics.get('upcast_healing_dice') or 0,
+        })
+        if mechanics.get('save_type'):
+            rule['half_on_save'] = mechanics.get('half_on_save', False)
+        if mechanics.get('attack'):
+            rule['requires_attack_roll'] = True
+            rule['attack_type'] = f"{mechanics['attack']}_spell"
+        if mechanics.get('healing'):
+            rule['is_healing'] = True
+        if name in _NO_LONGER_INFLICT:
+            rule.pop('condition', None)
+        rules[name] = rule
+
+
+_use_srd_5_2(SPELL_RULES)
+
+
+def get_spell_rule(spell_name):
+    """Retrieve rule definition for a spell by name (case-insensitive)."""
     if not spell_name:
         return {}
-    clean = str(spell_name).strip().lower()
-    if ruleset == '2024' and clean in SPELL_RULES_2024:
-        return SPELL_RULES_2024[clean]
-    return SPELL_RULES.get(clean, {})
+    return SPELL_RULES.get(str(spell_name).strip().lower(), {})
 
 
 def is_spell_attack_roll(spell_name):
@@ -1261,11 +1271,8 @@ def scale_upcast_spell_damage(spell_name, formula, base_level, cast_slot_level):
     Scales a leveled spell damage/healing formula when cast using a higher-level spell slot.
     SRD 5.2 5e Upcasting rules:
     - Standard additive: +1 die per slot level above base level (e.g. Fireball 8d6 @ lvl 3 -> 9d6 @ lvl 4, 10d6 @ lvl 5)
-    - Scorching Ray: +2d6 (1 additional ray) per slot level above 2nd (6d6 @ lvl 2 -> 8d6 @ lvl 3, 10d6 @ lvl 4)
-    - Sleep: +2d8 per slot level above 1st (5d8 @ lvl 1 -> 7d8 @ lvl 2, 9d8 @ lvl 3)
-    - Color Spray: +2d10 per slot level above 1st (6d10 @ lvl 1 -> 8d10 @ lvl 2, 10d10 @ lvl 3)
-    - Spiritual Weapon: +1d8 per 2 slot levels above 2nd (1d8 @ lvl 2-3, 2d8 @ lvl 4-5, 3d8 @ lvl 6-7)
-    - Disintegrate: +3d6 per slot level above 6th (10d6+40 @ lvl 6 -> 13d6+40 @ lvl 7)
+    - Other amounts come from the spell's rule (e.g. Disintegrate: +3d6 per slot level above 6th)
+    - Heal: +10 hit points per slot level above 6th
     """
     if not formula:
         return formula
@@ -1282,30 +1289,12 @@ def scale_upcast_spell_damage(spell_name, formula, base_level, cast_slot_level):
     import re
     clean = str(spell_name).strip().lower()
 
-    # Special stepped / multi-die scaling
-    if clean == 'scorching ray':
-        total_dice = 6 + (extra_levels * 2)
-        return re.sub(r'^\d+d6', f"{total_dice}d6", formula)
-
-    if clean == 'sleep':
-        total_dice = 5 + (extra_levels * 2)
-        return re.sub(r'^\d+d8', f"{total_dice}d8", formula)
-
-    if clean == 'color spray':
-        total_dice = 6 + (extra_levels * 2)
-        return re.sub(r'^\d+d10', f"{total_dice}d10", formula)
-
-    if clean == 'spiritual weapon':
-        total_dice = 1 + (extra_levels // 2)
-        return re.sub(r'^\d+d8', f"{total_dice}d8", formula)
-
-    if clean == 'disintegrate':
-        total_dice = 10 + (extra_levels * 3)
-        return re.sub(r'^\d+d6', f"{total_dice}d6", formula)
-
     # General 5e additive upcasting (+1 die per slot level above base level)
     rule = get_spell_rule(clean)
     dice_per_level = rule.get('upcast_dice_count', 1)
+
+    if formula.strip().isdigit():  # flat healing
+        return str(int(formula) + extra_levels * rule.get('upcast_healing', 0))
 
     def _upcast_match(m):
         base_dice = int(m.group(1))
@@ -1509,9 +1498,9 @@ BUFF_SPELL_RULES = {
     'barkskin': {
         'name': 'Barkskin',
         'base_level': 2,
-        'requires_concentration': True,
-        'min_ac': 16,
-        'description': 'Target’s AC cannot be less than 16, regardless of armor.',
+        'requires_concentration': False,
+        'min_ac': 17,
+        'description': 'Target’s AC cannot be less than 17, regardless of armor.',
     },
     'guidance': {
         'name': 'Guidance',
@@ -1559,7 +1548,7 @@ BUFF_SPELL_RULES = {
     'divine favor': {
         'name': 'Divine Favor',
         'base_level': 1,
-        'requires_concentration': True,
+        'requires_concentration': False,
         'bonus_weapon_damage': '1d4 radiant',
         'description': 'Your weapon attacks deal an extra 1d4 radiant damage on a hit.',
     },
@@ -1623,7 +1612,7 @@ BUFF_SPELL_RULES = {
     'magic weapon': {
         'name': 'Magic Weapon',
         'base_level': 2,
-        'requires_concentration': True,
+        'requires_concentration': False,
         'weapon_bonus': 1,
         'description': 'You touch a nonmagical weapon. It becomes a magic weapon with a +1 bonus to attack rolls and damage rolls.',
     },
@@ -1743,7 +1732,7 @@ def apply_buff_to_target(caster, target, spell_name, spell_level=1):
         target.save(update_fields=['feature_uses'])
     elif buff_name.lower() == 'false life':
         import random
-        temp_hp = random.randint(1, 4) + 4 + (5 * max(0, slot_lvl - 1))
+        temp_hp = random.randint(1, 4) + random.randint(1, 4) + 4 + (5 * max(0, slot_lvl - 1))
     elif buff_name.lower() == 'aid':
         hp_boost = 5 + (5 * max(0, slot_lvl - 2))
         target.max_hp = (target.max_hp or 0) + hp_boost
@@ -1839,11 +1828,6 @@ def apply_buff_to_target(caster, target, spell_name, spell_level=1):
             caster.feature_uses = {}
         caster.feature_uses['hunters_mark_target_id'] = target.id
         caster.save(update_fields=['feature_uses'])
-
-    # Special handling for Longstrider speed bonus (+10 ft)
-    if buff_name.lower() == 'longstrider':
-        target.speed = (target.speed or 30) + rule.get('speed_bonus', 10)
-        target.save(update_fields=['speed'])
 
     # If the buff also applies a condition (e.g. Invisibility -> invisible)
     cond_name = rule.get('condition')

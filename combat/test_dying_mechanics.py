@@ -525,5 +525,5 @@ class DyingMechanicsTests(TestCase):
         resp = view(req, pk=self.session.id)
         self.assertEqual(resp.status_code, 200, resp.data)
         self.hero_p.refresh_from_db()
-        # 1d8 maxed = 8 + WIS mod (+3) = 11 HP restored!
-        self.assertEqual(self.hero_p.current_hp, 11)
+        # 2d8 maxed = 16 + WIS mod (+3) = 19 HP restored!
+        self.assertEqual(self.hero_p.current_hp, 19)

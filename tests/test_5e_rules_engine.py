@@ -357,9 +357,9 @@ class FiveERulesEngineTests(TestCase):
     # -------------------------------------------------------------
     # Phase 5: Spell Rules (Undead healing restriction & riders)
     # -------------------------------------------------------------
-    def test_cure_wounds_cannot_heal_undead(self):
-        """Cure Wounds has no effect on undead creatures."""
-        self.assertFalse(can_heal_target(self.skeleton_p, 'Cure Wounds'))
+    def test_cure_wounds_heals_any_creature(self):
+        """Cure Wounds heals undead creatures too, since SRD 5.2."""
+        self.assertTrue(can_heal_target(self.skeleton_p, 'Cure Wounds'))
         self.assertTrue(can_heal_target(self.caster_p, 'Cure Wounds'))
 
     def test_shocking_grasp_rider_prevents_reactions(self):

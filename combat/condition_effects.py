@@ -21,9 +21,7 @@ SPELL_CONDITION_MAP = {
     'Deaf': 'deafened',
     'Stunning Strike': 'stunned',
     'Stun': 'stunned',
-    'Poison Spray': 'poisoned',
     'Poison': 'poisoned',
-    'Ray of Enfeeblement': 'poisoned',
     'Grapple': 'grappled',
     'Restrain': 'restrained',
     'Prone': 'prone',
@@ -36,7 +34,6 @@ SPELL_CONDITION_MAP = {
     'Banishment': 'incapacitated',
     'Dominate Monster': 'charmed',
     'Eyebite': 'frightened',
-    'Feeblemind': 'stunned',
     'Power Word Stun': 'stunned',
     'Suggestion': 'charmed',
     'Mass Suggestion': 'charmed',
@@ -151,11 +148,13 @@ def get_condition_for_spell(spell_name):
     if not spell_name:
         return None
     clean = str(spell_name).strip().lower()
+    from combat.spell_rules import SPELL_RULES
+    rule = SPELL_RULES.get(clean) or {}
+    if rule.get('srd') and rule.get('condition'):
+        return rule['condition']
     for k, v in SPELL_CONDITION_MAP.items():
         if k.lower() == clean:
             return v
-    from combat.spell_rules import SPELL_RULES
-    rule = SPELL_RULES.get(clean) or {}
     return rule.get('condition')
 
 

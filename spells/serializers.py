@@ -4,6 +4,7 @@ from characters.models import CharacterClass
 from characters.serializers import CharacterClassSerializer
 
 from .models import Spell, SpellDamage
+from .srd_spells import srd_spell
 
 
 class SpellDamageSerializer(serializers.ModelSerializer):
@@ -21,7 +22,12 @@ class SpellSerializer(serializers.ModelSerializer):
     damage_progression = SpellDamageSerializer(many=True, read_only=True)
     level_display = serializers.CharField(source='get_level_display', read_only=True)
     school_display = serializers.CharField(source='get_school_display', read_only=True)
-    
+    mechanics = serializers.SerializerMethodField(help_text="What the spell does in combat, or null if it isn't an SRD 5.2.1 spell")
+
+    def get_mechanics(self, obj):
+        spell = srd_spell(obj.name)
+        return spell['mechanics'] if spell else None
+
     class Meta:
         model = Spell
         fields = '__all__'

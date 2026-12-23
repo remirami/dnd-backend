@@ -41,8 +41,7 @@ def resolve_counterspell(
     Resolves 5e Counterspell:
     - 60 ft range requirement.
     - Consumes reaction and spell slot.
-    - If counter_slot_level >= target_spell_level: automatic success.
-    - Else: Ability check with spellcasting modifier vs DC = 10 + target_spell_level.
+    - The target makes a Constitution save, and loses the spell (but not its slot) if it fails.
     Returns: (is_countered, result_details)
     """
     from combat.utils import roll_d20
@@ -70,33 +69,20 @@ def resolve_counterspell(
         counter_caster.reaction_used = True
         counter_caster.save(update_fields=['reaction_used'])
 
-    # 4. Check resolution
-    ability = get_spellcasting_ability(counter_caster)
-    ability_mod = counter_caster.get_ability_modifier(ability)
-    dc = 10 + target_spell_level
-
-    if counter_slot_level >= target_spell_level:
-        is_success = True
-        roll = None
-        total = None
+    # 4. The target saves against the counterspeller's DC (SRD 5.2.1). The slot levels don't matter
+    dc = counter_caster.get_spell_save_dc()
+    roll, _ = roll_d20()
+    save_mod = target_caster.get_save_modifier('CON')
+    total = roll + save_mod
+    is_success = total < dc
+    rolled = f"rolled {total} (d20: {roll} {save_mod:+d} CON) vs DC {dc}"
+    if is_success:
         msg = (
-            f"✨ Counterspell: {counter_caster.get_name()} casts Counterspell at level {counter_slot_level}, "
-            f"automatically negating {target_caster.get_name()}'s {target_spell_name} (level {target_spell_level})!"
+            f"✨ Counterspell SUCCESS! {target_caster.get_name()} {rolled}, "
+            f"and {counter_caster.get_name()} negates {target_spell_name}!"
         )
     else:
-        roll, _ = roll_d20()
-        total = roll + ability_mod
-        is_success = (total >= dc)
-        if is_success:
-            msg = (
-                f"✨ Counterspell SUCCESS! {counter_caster.get_name()} rolled {total} (d20: {roll} + {ability_mod:+d} {ability}) "
-                f"vs DC {dc}, successfully negating {target_caster.get_name()}'s {target_spell_name}!"
-            )
-        else:
-            msg = (
-                f"❌ Counterspell FAILED! {counter_caster.get_name()} rolled {total} (d20: {roll} + {ability_mod:+d} {ability}) "
-                f"vs DC {dc}. {target_caster.get_name()}'s {target_spell_name} takes effect!"
-            )
+        msg = f"❌ Counterspell FAILED! {target_caster.get_name()} {rolled}. {target_spell_name} takes effect!"
 
     return is_success, {
         'success': is_success,
@@ -105,8 +91,6 @@ def resolve_counterspell(
         'target_spell': target_spell_name,
         'target_spell_level': target_spell_level,
         'counter_slot_level': counter_slot_level,
-        'ability': ability,
-        'ability_modifier': ability_mod,
         'roll': roll,
         'total': total,
         'dc': dc,

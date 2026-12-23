@@ -177,11 +177,11 @@ dnd-backend/
    python manage.py populate_conditions_environments
    ```
 
-5. **Import SRD content** (Optional but recommended). The monsters are the SRD 5.2.1 ones that come with this repository
+5. **Import SRD content** (Optional but recommended). The monsters and spells are the SRD 5.2.1 ones that come with this repository
    ```bash
    python manage.py import_srd_monsters
    python manage.py import_items_from_api --source open5e
-   python manage.py import_spells_from_api --source open5e
+   python manage.py import_srd_spells
    ```
 
 6. **Start the backend server**

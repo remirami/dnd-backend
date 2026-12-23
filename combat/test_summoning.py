@@ -163,9 +163,12 @@ class SummoningEngineTests(TestCase):
         self.cleric_p.refresh_from_db()
         self.assertTrue(self.cleric_p.bonus_action_used)
 
-        # Non-concentration spell
-        self.assertFalse(weapon.feature_uses.get('requires_concentration'))
-        self.assertFalse(self.cleric_p.is_concentrating)
+        # A concentration spell since SRD 5.2
+        self.assertTrue(weapon.feature_uses.get('requires_concentration'))
+        self.assertTrue(self.cleric_p.is_concentrating)
+
+        # Only the weapon itself attacks, not the casting as well
+        self.assertEqual(resp.data['target_results'][0]['damage'], 0)
 
     def test_command_spiritual_weapon_move_and_attack(self):
         """Caster can command Spiritual Weapon to move up to 20 ft and attack with a bonus action."""
