@@ -203,6 +203,35 @@ test('a spell cast on the page follows SRD 5.2', async ({ page, startFight }) =>
   }
 });
 
+test('a Moonbeam stays, burns the bear each turn, and is moved without another slot', async ({ page, startFight }) => {
+  const fight = await startFight('Brown Bear', data().caster);
+  const bear = async () => (await fight.session()).participants.find((p: { id: number }) => p.id !== fight.hero);
+  const isNear = async () => {
+    const [hero, other] = [await fight.heroState(), await bear()];
+    return Math.abs(hero.position_x - other.position_x) <= 5 && Math.abs(hero.position_y - other.position_y) <= 5;
+  };
+  await fight.endTurnsUntil(isNear);
+  const slotsUsed = async () => (await fight.heroState()).character.stats.expended_spell_slots?.['2'] ?? 0;
+  const before = await slotsUsed();
+  const castMoonbeam = async () => {
+    const casts = async () => (await fight.actions()).filter((a) => a.attack_name === 'Moonbeam').length;
+    const earlier = await casts();
+    await page.getByRole('button', { name: /Spellbook/ }).first().click();
+    await page.getByRole('button', { name: /Moonbeam/ }).first().click();
+    const confirm = page.getByRole('button', { name: /Confirm Cast/ });
+    await expect(confirm).toBeVisible();
+    await page.mouse.move(0, 0); // pointing at an enemy opens a card that covered the button on older websites
+    await confirm.click(); // aims at the hero's own square, which reaches the bear beside them
+    await expect.poll(casts).toBeGreaterThan(earlier);
+  };
+  await castMoonbeam();
+  expect(await slotsUsed()).toBe(before + 1);
+  await expect(page.getByText('Moonbeam', { exact: true }).first()).toBeAttached();
+  await fight.endTurnsUntil(async () => (await fight.actions()).some((a) => /(is in|enters) Moonbeam/.test(a.description)));
+  await castMoonbeam();
+  expect(await slotsUsed()).toBe(before + 1);
+});
+
 test('fire does nothing to a Fire Elemental', async ({ page, startFight }) => {
   const fight = await startFight('Fire Elemental', data().caster);
   const bolts = async () => (await fight.actions()).filter((action) => action.attack_name === 'Fire Bolt');

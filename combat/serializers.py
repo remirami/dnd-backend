@@ -69,7 +69,16 @@ class CombatParticipantSerializer(serializers.ModelSerializer):
                     'caster_id': buff.get('caster_id'),
                 })
                 existing_cond_names.add(b_name.lower())
+        # The same for spells that go on, such as Searing Smite. A spell that gives a condition shows as that condition
+        from combat.lasting_spells import effects_on, repeatable_spell
+        for effect in effects_on(instance):
+            if not effect['conditions'] and effect['name'].lower() not in existing_cond_names:
+                conds.append({
+                    'name': effect['name'], 'description': f"Under the effect of {effect['name']}.",
+                    'is_buff': bool(effect.get('heal')), 'source': effect['name'], 'caster_id': effect['caster'],
+                })
         data['conditions'] = conds
+        data['repeatable_spell'] = repeatable_spell(instance)
 
         # Creature size & 3D flying properties
         data['size'] = instance.get_size()

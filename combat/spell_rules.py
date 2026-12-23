@@ -562,7 +562,6 @@ SPELL_RULES = {
         'range': '120 feet',
         'save_type': 'WIS',
         'requires_concentration': True,
-        'speed_reduction': 15,
     },
     'wind wall': {
         'base_level': 3,
@@ -1871,5 +1870,7 @@ def remove_caster_concentration_buffs(caster):
     except Exception:
         pass
 
+    from combat.lasting_spells import end_for_caster
+    end_for_caster(caster)
     return removed_from
 

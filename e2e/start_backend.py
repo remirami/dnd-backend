@@ -62,7 +62,7 @@ caster = Character.objects.create(user=user, name='Tough Wanda', level=5, charac
 CharacterStats.objects.create(
     character=caster, intelligence=18, hit_points=5000, max_hit_points=5000, armor_class=10,
     spell_slots={'1': 4, '2': 3, '3': 2})
-for name, level in (('Poison Spray', 0), ('Fire Bolt', 0), ('Chromatic Orb', 1), ('Hex', 1)):
+for name, level in (('Poison Spray', 0), ('Fire Bolt', 0), ('Chromatic Orb', 1), ('Hex', 1), ('Moonbeam', 2)):
     CharacterSpell.objects.create(
         character=caster, spell=Spell.objects.get(name=name), name=name, level=level, is_prepared=True)
 

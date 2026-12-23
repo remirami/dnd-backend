@@ -105,6 +105,8 @@ class CombatSession(models.Model):
             repeat_saves(self, previous_participant)
             from combat.srd_class_triggers import end_turn
             end_turn(self, previous_participant)
+            from combat import lasting_spells
+            lasting_spells.end_turn(self, previous_participant)
             if (previous_participant.feature_uses or {}).pop('dazed', None):
                 previous_participant.save(update_fields=['feature_uses'])
 
@@ -146,6 +148,8 @@ class CombatSession(models.Model):
         current_participant = self.get_current_participant()
         if current_participant:
             current_participant.reset_turn()
+            from combat import lasting_spells
+            lasting_spells.start_turn(self, current_participant)
         
         # Remove expired conditions
         self.remove_expired_conditions()
@@ -155,7 +159,7 @@ class CombatSession(models.Model):
         
         self.save()
         if current_participant and current_participant.participant_type == 'enemy' and current_participant.current_hp <= 0:
-            return self.next_turn()  # it died as its turn started (Holy Nimbus)
+            return self.next_turn()  # it died as its turn started (Holy Nimbus, Searing Smite)
         return current_participant
     
     def clean_grapple_states(self):
@@ -413,6 +417,9 @@ class EnvironmentalEffect(models.Model):
         ('wall_of_fire', 'Wall of Fire'),
         ('moonbeam', 'Moonbeam'),
         ('cloudkill', 'Cloudkill'),
+        ('fire_cloud', 'Incendiary Cloud'),
+        ('insects', 'Insect Plague'),
+        ('spirits', 'Spirits'),
     ]
     
     combat_session = models.ForeignKey('CombatSession', on_delete=models.CASCADE, related_name='environmental_effects')
@@ -442,6 +449,11 @@ class EnvironmentalEffect(models.Model):
     hazard_area_y = models.IntegerField(blank=True, null=True)
     hazard_area_radius = models.IntegerField(blank=True, null=True)
     
+    # A spell that stays on the battlefield (see combat.lasting_spells)
+    caster = models.ForeignKey(
+        'CombatParticipant', on_delete=models.CASCADE, null=True, blank=True, related_name='spell_areas')
+    spell = models.JSONField(null=True, blank=True)
+
     # General properties
     description = models.TextField(blank=True)
     is_active = models.BooleanField(default=True)
@@ -1421,7 +1433,9 @@ class CombatParticipant(models.Model):
         if uses.get('steadied'):  # Steady Aim
             return 0
         speed_penalty = sum(uses.get(key, 0) for key in ('speed_penalty', 'slowed_speed_reduction', 'hamstrung'))
-        return max(0, base - speed_penalty)
+        speed = max(0, base - speed_penalty)
+        from combat.lasting_spells import halves_speed
+        return speed // 2 if halves_speed(self) else speed
 
     def get_exhaustion_level(self) -> int:
         """Return active 2024 exhaustion level (0-10)."""
@@ -1874,7 +1888,8 @@ class CombatParticipant(models.Model):
             b_clean = alias_map.get(b_clean, b_clean)
             if b_clean == clean:
                 return True
-        return False
+        from combat.lasting_spells import affected_by
+        return affected_by(self, clean)
 
     def get_buff(self, buff_name):
         """Get buff dict if active, else None."""
@@ -2032,6 +2047,8 @@ class CombatParticipant(models.Model):
         # Add active buffs AC bonuses (e.g. Shield of Faith +2, Haste +2, Shield +5)
         for buff in self.get_active_buffs():
             base_ac += buff.get('ac_bonus', 0)
+        if self.has_buff('slow'):
+            base_ac -= 2
 
         # Ensure Shield spell +5 AC is applied if active via action or flag without duplicate
         has_shield_buff = any(b.get('name', '').lower() == 'shield' for b in self.get_active_buffs())
@@ -2282,6 +2299,8 @@ class CombatParticipant(models.Model):
             from combat.srd_class_features import end_on_damage
             wake_up(self)
             end_on_damage(self)
+            from combat.lasting_spells import on_damage
+            on_damage(self)
 
         # 5e Rules: Damage taken while ALREADY at 0 HP
         if self.current_hp <= 0 and actual_damage > 0:
@@ -3396,7 +3415,7 @@ class CombatParticipant(models.Model):
                 cur_round = session.current_round if session else 1
                 if cur_round < lock_until:
                     return False
-        return not self.reaction_used and self.is_active
+        return not self.reaction_used and self.is_active and not self.has_buff('slow')
     
     def use_reaction(self):
         """Mark reaction as used"""

@@ -98,6 +98,12 @@ def resolve_enemy_turn(session, participant):
         participant.save(update_fields=['action_used', 'attacks_remaining'])
         return actions
     
+    if (participant.feature_uses or {}).get('retching'):  # Stinking Cloud
+        return [{
+            'type': 'skip',
+            'message': f"{participant.get_name()} retches in the Stinking Cloud and cannot take actions.",
+        }]
+
     # Get all living player targets
     targets = list(
         session.participants.filter(
@@ -189,6 +195,8 @@ def resolve_enemy_turn(session, participant):
             move_res = _execute_ai_movement(session, participant, targets[0], {'name': special_action.name})
             if move_res:
                 actions.append(move_res)
+        if participant.current_hp <= 0:  # killed by a spell it walked into
+            return actions
         result = _execute_special_action(session, participant, targets, special_action)
         actions.append(result)
         return actions
@@ -252,6 +260,8 @@ def resolve_enemy_turn(session, participant):
     )
     if move_action:
         actions.append(move_action)
+        if participant.current_hp <= 0:  # killed by a spell it walked into
+            return actions
         if is_limited(participant):
             participant.action_used, participant.attacks_remaining = True, 0
             participant.save(update_fields=['action_used', 'attacks_remaining'])
@@ -868,7 +878,7 @@ def _derive_sequence_from_desc(desc, enemy, enemy_attacks):
 
 def _check_multiattack(participant, enemy, enemy_attacks=None):
     """Check if enemy has multiattack and return count & sequence."""
-    if not enemy:
+    if not enemy or participant.has_buff('slow'):
         return 1, []
 
     if hasattr(enemy, 'multiattack') and enemy.multiattack:
@@ -1305,6 +1315,7 @@ def _execute_special_action(session, attacker, targets, action_obj):
             saved = False
         else:
             save_mod = target.get_save_modifier(ability) + target.get_aura_of_protection_bonus()
+            save_mod -= random.randint(1, 4) if target.has_buff('bane') else 0
             roll, _ = roll_d20(advantage=save_advantage(target, ability, attacker))
             save_total, rescued = rescue_save(target, ability, roll, roll + save_mod, dc, inflicts)
             if rescued:
@@ -1471,6 +1482,8 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
     if hasattr(attacker, 'has_buff') and attacker.has_buff('bless'):
         import random
         attack_total += random.randint(1, 4)
+    if attacker.has_buff('bane'):
+        attack_total -= random.randint(1, 4)
 
     is_critical = (roll == 20)
     is_fumble = (roll == 1)
@@ -1856,6 +1869,9 @@ def _execute_ai_movement(session, participant, target, attack=None, preferred_mo
 
         if hasattr(session, 'clean_grapple_states'):
             session.clean_grapple_states()
+
+        from combat.lasting_spells import after_move, straight_path
+        after_move(session, participant, straight_path(old_x, old_y, *best_tile))
 
         move_desc = (
             f"{participant.get_name()} moved {best_step_cost} ft towards {target.get_name()}."
