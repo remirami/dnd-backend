@@ -44,7 +44,8 @@ jobs:
         working-directory: website
         run: npm ci && npm run build
         env:
-          NEXT_PUBLIC_API_URL: http://localhost:8000/api
+          # 127.0.0.1 and localhost are different sites to a browser, like the live website and backend
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:8000/api
           NEXT_TELEMETRY_DISABLED: "1"
 
       - name: Install the browser

@@ -1,12 +1,16 @@
 import re
 
 from django.contrib.auth.models import User
+from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import RefreshToken
 
 
 class AuthenticationSecurityTests(TestCase):
@@ -216,6 +220,24 @@ class AuthenticationSecurityTests(TestCase):
         self.client.cookies['refresh_token'] = active_refresh_token
         revoked_refresh_res = self.client.post(refresh_url, format='json')
         self.assertEqual(revoked_refresh_res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_password_reset_revokes_renewed_logins(self):
+        """A login that was renewed since is ended by a password reset too"""
+        user = User.objects.create_user(username='renewer', email='renewer@example.com', password='OldPass123!')
+        self.client.cookies['refresh_token'] = str(RefreshToken.for_user(user))
+        renewed = self.client.post(reverse('token_refresh'), format='json')
+        self.assertEqual(renewed.status_code, status.HTTP_200_OK)
+
+        reset = self.client.post(reverse('password_reset_confirm'), {
+            'uidb64': urlsafe_base64_encode(force_bytes(user.pk)),
+            'token': default_token_generator.make_token(user),
+            'password': 'NewPass456!', 'password2': 'NewPass456!',
+        }, format='json')
+        self.assertEqual(reset.status_code, status.HTTP_200_OK)
+
+        self.client.cookies['refresh_token'] = renewed.cookies['refresh_token'].value
+        self.assertEqual(
+            self.client.post(reverse('token_refresh'), format='json').status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_rate_limiting_on_login(self):
         """Test rate limiting triggers 429 Too Many Requests after 5 attempts within a minute"""

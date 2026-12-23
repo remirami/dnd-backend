@@ -113,6 +113,7 @@ class CookieTokenRefreshView(APIView):
                 refresh.set_jti()
                 refresh.set_exp()
                 refresh.set_iat()
+                refresh.outstand()  # so that a password reset ends this login too
                 new_refresh = str(refresh)
             else:
                 new_refresh = refresh_token
