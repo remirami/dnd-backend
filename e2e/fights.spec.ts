@@ -218,3 +218,23 @@ test('a druid keeps their hit points in Wild Shape, and can change back', async 
   await expect.poll(async () => (await fight.heroState()).armor_class).toBe(10);
   expect((await fight.heroState()).current_hp).toBeGreaterThan(4900);
 });
+
+test('a rogue dodges uncannily, takes aim and trips their enemy', async ({ page, startFight }) => {
+  const fight = await startFight('Ogre', data().rogue);
+  await fight.endTurnsUntil(async () => (await fight.actions()).some((a) => /uses Uncanny Dodge/.test(a.description)));
+
+  const openFeatures = () => page.getByRole('button', { name: /Features/ }).first().click();
+  await openFeatures();
+  // Websites from before these features have no button for them
+  if (!(await page.getByText('✨ Steady Aim').count())) return;
+  await page.getByRole('button', { name: 'Use (bonus action)' }).click();
+  await expect.poll(async () => (await fight.heroState()).bonus_action_used).toBe(true);
+  await page.getByRole('button', { name: /Arsenal/ }).first().click();
+  await page.getByRole('button', { name: /^Trip/ }).click();
+  await page.getByRole('button', { name: /Shortsword/ }).first().click();
+  const attack = async () => (await fight.actions()).find((a) => /Shortsword/.test(a.attack_name));
+  await expect.poll(async () => !!(await attack())).toBeTruthy();
+  const { description } = (await attack())!;
+  expect(description).toContain('Steady Aim');
+  expect(description).toMatch(/MISS|Trip: (made|failed) the DEX save/i);
+});

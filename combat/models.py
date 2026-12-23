@@ -103,6 +103,8 @@ class CombatSession(models.Model):
             from combat.monster_effects import repeat_saves
             previous_participant.refresh_from_db(fields=['feature_uses'])
             repeat_saves(self, previous_participant)
+            if (previous_participant.feature_uses or {}).pop('dazed', None):
+                previous_participant.save(update_fields=['feature_uses'])
 
         # Advance turn index, wrapping around to new rounds and skipping dead/defeated participants
         max_steps = len(participants) + 1
@@ -1409,7 +1411,10 @@ class CombatParticipant(models.Model):
         if ex_level > 0:
             base = max(0, base - (5 * ex_level))
 
-        speed_penalty = (self.feature_uses or {}).get('speed_penalty', 0) + (self.feature_uses or {}).get('slowed_speed_reduction', 0)
+        uses = self.feature_uses or {}
+        if uses.get('steadied'):  # Steady Aim
+            return 0
+        speed_penalty = sum(uses.get(key, 0) for key in ('speed_penalty', 'slowed_speed_reduction', 'hamstrung'))
         return max(0, base - speed_penalty)
 
     def get_exhaustion_level(self) -> int:
@@ -1476,7 +1481,9 @@ class CombatParticipant(models.Model):
         if self.feature_uses and self.feature_uses.get('dash_active'):
             dash_bonus = base_speed
         total_speed = base_speed + dash_bonus
-        return max(0, total_speed - self.movement_used)
+        # Some features give movement of their own, on top of the turn's movement
+        free = (self.feature_uses or {}).get('free_movement', 0) if base_speed else 0
+        return max(0, total_speed - self.movement_used, free)
 
     def get_distance_to(self, other):
         """
@@ -1618,6 +1625,9 @@ class CombatParticipant(models.Model):
         ability = ability.strip().upper()
         class_saves = getattr(self.character.character_class, 'saving_throw_proficiencies', '') or ''
         if ability in [save.strip().upper() for save in class_saves.split(',')]:
+            return True
+        from combat.srd_class_features import save_proficiency
+        if save_proficiency(self, ability):
             return True
         return self.character.proficiencies.filter(
             proficiency_type='saving_throw', ability_score__iexact=ability
@@ -2093,6 +2103,19 @@ class CombatParticipant(models.Model):
                     'actual_damage': actual_damage,
                 }
         
+        from combat.srd_class_features import resists
+        feature = resists(self, dtype_name) if not was_resisted else None
+        if feature:
+            actual_damage = amount // 2
+            was_resisted = True
+            info = {
+                'type': 'resistance',
+                'source': feature,
+                'damage_type': dtype_name,
+                'original_damage': amount,
+                'actual_damage': actual_damage,
+            }
+
         # 2. Check EnemyResistance (for enemy targets taking damage)
         enemy = self.resolve_enemy() if not was_resisted and dtype_name else None
         if enemy:
@@ -2247,7 +2270,9 @@ class CombatParticipant(models.Model):
 
         if actual_damage > 0 and self.current_hp > 0:
             from combat.srd_casting import wake_up
+            from combat.srd_class_features import end_on_damage
             wake_up(self)
+            end_on_damage(self)
 
         # 5e Rules: Damage taken while ALREADY at 0 HP
         if self.current_hp <= 0 and actual_damage > 0:
@@ -2674,6 +2699,9 @@ class CombatParticipant(models.Model):
             mod = self.get_ability_modifier(ability)
             base_dc = 8 + prof + mod
         
+        from combat.srd_class_features import spell_dc_bonus
+        base_dc += spell_dc_bonus(self)
+
         # 2024 SRD 5.2 Rules: Subtract exhaustion level from spell save DC
         ex_level = self.get_exhaustion_level()
         if ex_level > 0:
@@ -3139,6 +3167,9 @@ class CombatParticipant(models.Model):
         """
         if not self.is_concentrating:
             return False, None, None, "Not concentrating on any spell"
+        from combat.srd_class_features import keeps_concentration
+        if keeps_concentration(self):
+            return False, None, None, f"Relentless Hunter: concentration on {self.concentration_spell} holds"
         
         from .utils import calculate_saving_throw, roll_d20
         
@@ -3215,6 +3246,9 @@ class CombatParticipant(models.Model):
             self.feature_uses['colossus_slayer_used_this_turn'] = False
             self.feature_uses['open_hand_flurry_attacks_remaining'] = 0
             self.feature_uses['stunning_strike_used_this_turn'] = False
+            from combat.srd_class_features import TURN_FLAGS
+            for flag in TURN_FLAGS:
+                self.feature_uses.pop(flag, None)
 
         # Champion Fighter: Survivor (regain 5 + CON modifier HP if <= half HP at turn start)
         try:

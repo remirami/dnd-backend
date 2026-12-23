@@ -5,6 +5,7 @@ import re
 from combat.condition_effects import evaluate_attack_roll_conditions, is_auto_critical
 from combat.environmental_effects import calculate_cover_ac_bonus, get_lighting_attack_modifier
 from combat.srd_casting import spellcasting_modifier, true_strike_is_ranged
+from combat.srd_class_features import attack_advantage, is_elusive, missed, spell_dc_bonus, sundering_bonus
 from combat.utils import calculate_attack_roll, calculate_damage, roll_d20
 
 # Spells whose attack is made by what they summon
@@ -101,6 +102,11 @@ def _advantage(session, caster, target, ranged, near):
             hinders.append('Darkness')
         elif effect == 'advantage':
             helps.append('Illuminated')
+    helps += attack_advantage(caster, target)
+    if caster.is_sorcerer() and spell_dc_bonus(caster):
+        helps.append('Innate Sorcery')
+    if is_elusive(target):
+        helps = []
     return helps, hinders
 
 
@@ -187,6 +193,10 @@ def roll_spell_attack(session, caster, target, kind, spell_name):
         bane = random.randint(1, 4)
         other -= bane
         notes = notes + [f'Bane -{bane}']
+    sundering = sundering_bonus(caster, target)
+    if sundering:
+        other += sundering
+        notes = notes + [f'Sundering Blow +{sundering}']
     total, _ = calculate_attack_roll(
         roll, ability, proficiency, True, other, exhaustion_level=caster.get_exhaustion_level())
 
@@ -203,6 +213,8 @@ def roll_spell_attack(session, caster, target, kind, spell_name):
         hit = False
         armor_class += 5
         notes = notes + ['Shield']
+    if not hit:
+        missed(caster, target)
     note = f"{'' if not notes else ' (' + ', '.join(notes) + ')'}"
     return {
         'roll': roll, 'modifier': total - roll, 'total': total, 'ac': armor_class,

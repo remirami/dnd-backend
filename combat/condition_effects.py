@@ -230,6 +230,10 @@ def is_condition_immune(participant, condition_name, is_magical: bool = True):
         if hasattr(participant, 'has_buff') and (participant.has_buff('protection from evil and good') or participant.has_buff('protection from undead')):
             return True
 
+    from combat.srd_class_features import is_immune_to
+    if is_immune_to(participant, clean_cond):
+        return True
+
     # Heroism: immune to frightened
     if clean_cond in ['frightened']:
         if hasattr(participant, 'has_buff') and participant.has_buff('heroism'):

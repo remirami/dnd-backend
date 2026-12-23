@@ -240,6 +240,8 @@ def resolve_enemy_turn(session, participant):
 
     intended_attack = _select_intended_attack(enemy_attacks, preferred_mode=preferred_mode, participant=participant, session=session)
 
+    from combat.srd_class_features import is_limited
+
     # 6. 🐾 TACTICAL MOVEMENT PHASE (FIRST)
     # Melee combatants close distance into reach before attacking.
     # Ranged/Caster combatants back up if adjacent (to avoid disadvantage) or maintain distance.
@@ -250,6 +252,14 @@ def resolve_enemy_turn(session, participant):
     )
     if move_action:
         actions.append(move_action)
+        if is_limited(participant):
+            participant.action_used, participant.attacks_remaining = True, 0
+            participant.save(update_fields=['action_used', 'attacks_remaining'])
+            actions.append({
+                'type': 'skip',
+                'message': f"{participant.get_name()} can only move or act this turn, and it moved.",
+            })
+            return actions
 
     # 7. ⚔️ ATTACK RESOLUTION PHASE (SECOND)
     reach = participant.get_reach() if hasattr(participant, 'get_reach') else 5
@@ -1280,6 +1290,7 @@ def _execute_special_action(session, attacker, targets, action_obj):
             targets = valid_targets
 
     affected_summaries = []
+    from combat.srd_class_features import damage_share
 
     for target in targets:
         # Check auto-fail on STR/DEX saves
@@ -1287,7 +1298,7 @@ def _execute_special_action(session, attacker, targets, action_obj):
         if is_auto_fail_save(target, ability):
             saved = False
         else:
-            save_mod = target.get_save_modifier(ability)
+            save_mod = target.get_save_modifier(ability) + target.get_aura_of_protection_bonus()
             roll, _ = roll_d20()
             save_total = roll + save_mod
             saved = (save_total >= dc)
@@ -1297,7 +1308,8 @@ def _execute_special_action(session, attacker, targets, action_obj):
                     affected_summaries.append(f"{target.get_name()}: Used Legendary Resistance! (SUCCESS)")
 
         # Apply damage
-        damage_taken = (total_damage // 2) if (saved and half_on_save) else (0 if saved else total_damage)
+        share = damage_share(target, ability, saved, half_on_save)
+        damage_taken = int(total_damage * share)
         special_dtype = getattr(action_obj, 'damage_type_name', None)
         if not special_dtype and hasattr(action_obj, 'damage_rolls') and action_obj.damage_rolls.exists():
             first_dr = action_obj.damage_rolls.first()
@@ -1305,7 +1317,7 @@ def _execute_special_action(session, attacker, targets, action_obj):
         if damage_taken > 0:
             target.take_damage(
                 damage_taken, damage_type=special_dtype, is_critical=False,
-                damage_parts=_split_half(damage_parts) if saved else damage_parts,
+                damage_parts=_split_half(damage_parts) if share < 1 else damage_parts,
             )
             if getattr(target, 'last_undead_fortitude_triggered', False):
                 affected_summaries.append(f"{target.get_name()}: Undead Fortitude kept them at 1 HP!")
@@ -1438,6 +1450,10 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
     if is_long_range:
         cond_disadv = True
 
+    from combat.srd_class_features import is_elusive, react_to_hit
+    if is_elusive(target):
+        advantage = cond_adv = False
+
     eff_adv = (advantage or cond_adv) and not cond_disadv
     eff_disadv = cond_disadv and not (advantage or cond_adv)
 
@@ -1520,8 +1536,14 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
         damage_parts = _parse_damage_parts(damage_str, is_critical)
         damage_amount = max(1, sum(amount for amount, _ in damage_parts))
         damage_type = ' and '.join(dict.fromkeys(name for _, name in damage_parts))
-        new_hp, conc_broken = target.take_damage(
-            damage_amount, damage_type=damage_parts[0][1], is_critical=is_critical, damage_parts=damage_parts)
+        damage_parts, reaction = react_to_hit(target, damage_parts)
+        if reaction:
+            damage_amount = sum(amount for amount, _ in damage_parts)
+            result['reaction'] = reaction
+        new_hp = target.current_hp
+        if damage_amount > 0:
+            new_hp, conc_broken = target.take_damage(
+                damage_amount, damage_type=damage_parts[0][1], is_critical=is_critical, damage_parts=damage_parts)
         target_killed = (new_hp <= 0)
         if getattr(target, 'last_undead_fortitude_triggered', False):
             result['undead_fortitude_triggered'] = True
@@ -1573,7 +1595,7 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
             damage_amount=result['damage'] if hit else 0,
             is_advantage=eff_adv,
             is_disadvantage=eff_disadv,
-            description=_format_attack_description(result),
+            description=' '.join(filter(None, [_format_attack_description(result), result.get('reaction')])),
         )
     except Exception:
         pass
@@ -1697,6 +1719,12 @@ def _execute_ai_movement(session, participant, target, attack=None, preferred_mo
 
     if movement_remaining < 5 or participant.is_incapacitated():
         return None
+
+    from combat.srd_class_features import is_limited
+    if is_limited(participant) and (participant.action_used or _check_action_range(
+            participant, target, attack.get('action_obj') if attack else None,
+            default_reach=participant.get_reach())[0]):
+        return None  # it can only move or act, and it acts
 
     cur_x = participant.position_x or 0
     cur_y = participant.position_y or 0
@@ -1863,6 +1891,7 @@ def _execute_legendary_save(session, boss, targets, action_obj, cost):
     from combat.condition_effects import is_auto_fail_save
     from combat.models import CombatAction
     from combat.monster_effects import inflict_conditions
+    from combat.srd_class_features import damage_share
 
     if not action_obj.target_count_or_area:
         targets = targets[:1]
@@ -1873,10 +1902,12 @@ def _execute_legendary_save(session, boss, targets, action_obj, cost):
     summaries = []
     for target in targets:
         roll, _ = roll_d20()
-        saved = not is_auto_fail_save(target, ability) and roll + target.get_save_modifier(ability) >= dc
-        taken = (damage // 2 if action_obj.half_damage_on_save else 0) if saved else damage
+        total = roll + target.get_save_modifier(ability) + target.get_aura_of_protection_bonus()
+        saved = not is_auto_fail_save(target, ability) and total >= dc
+        share = damage_share(target, ability, saved, action_obj.half_damage_on_save)
+        taken = int(damage * share)
         if taken:
-            target.take_damage(taken, damage_type=parts[0][1], damage_parts=_split_half(parts) if saved else parts)
+            target.take_damage(taken, damage_type=parts[0][1], damage_parts=_split_half(parts) if share < 1 else parts)
         inflicted = [] if saved else inflict_conditions(session, boss, target, action_obj)
         summaries.append(
             f"{target.get_name()} {'saved' if saved else 'failed'}"
@@ -2073,12 +2104,16 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
     target_ac = target.calculate_effective_ac() if hasattr(target, 'calculate_effective_ac') else (target.armor_class or 10)
     hit = (roll == 20) or (roll != 1 and atk_total >= target_ac)
     dmg_dealt = 0
+    reaction = ''
 
     if hit:
         dmg_rolls = list(action_obj.damage_rolls.all()) if action_obj else []
         damage_parts = _roll_damage_parts(dmg_rolls) or [(random.randint(12, 22), 'bludgeoning')]
+        from combat.srd_class_features import react_to_hit
+        damage_parts, reaction = react_to_hit(target, damage_parts)
         dmg_dealt = sum(amount for amount, _ in damage_parts)
-        target.take_damage(dmg_dealt, damage_type=damage_parts[0][1], damage_parts=damage_parts)
+        if dmg_dealt > 0:
+            target.take_damage(dmg_dealt, damage_type=damage_parts[0][1], damage_parts=damage_parts)
         if action_obj and action_obj.conditions_inflicted.exists() and not action_obj.saving_throw_dc:
             from combat.monster_effects import inflict_conditions
             inflict_conditions(session, boss, target, action_obj)
@@ -2087,6 +2122,7 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
         f"⚡ [LEGENDARY ACTION] {boss.get_name()} strikes {target.get_name()} with {chosen_name}! "
         f"({'HIT for ' + str(dmg_dealt) + ' damage' if hit else 'MISSED'}) "
         f"({boss.legendary_actions_remaining} legendary actions left)"
+        f"{' ' + reaction if reaction else ''}"
     )
     CombatAction.objects.create(
         combat_session=session,
