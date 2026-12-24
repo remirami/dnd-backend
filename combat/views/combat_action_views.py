@@ -13,6 +13,7 @@ from rest_framework.response import Response
 
 from bestiary.models import Condition
 from combat import lasting_spells
+from combat.monster_spells import counterspell
 from combat.class_resources import by_level
 from combat.condition_effects import auto_apply_condition_from_spell
 from combat.environmental_effects import (
@@ -110,6 +111,13 @@ class CombatActionMixin:
                 {"error": f"{target.get_name()} is dead and cannot be attacked."},
                 status=status.HTTP_400_BAD_REQUEST
             )
+        gone = lasting_spells.away(target)
+        if gone:
+            return Response({"error": f"{target.get_name()} {gone} and can't be reached."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if target.pk in lasting_spells.charmers_of(attacker):
+            return Response({"error": f"{attacker.get_name()} is charmed by {target.get_name()} and can't attack them."},
+                            status=status.HTTP_400_BAD_REQUEST)
         
         if not attacker.is_active:
             return Response(
@@ -1506,6 +1514,9 @@ class CombatActionMixin:
                 status=status.HTTP_404_NOT_FOUND
             )
         
+        # Set by combat.monster_spells for an action that has its own limit, such as Misty Step
+        caster.casts_from_stat_block = getattr(request, 'from_stat_block', False)
+
         if not caster.is_active:
             return Response(
                 {"error": "Caster is not active"},
@@ -1554,7 +1565,9 @@ class CombatActionMixin:
 
         # The SRD 5.2.1 decides how its spells work, whatever the website sent
         from combat.spell_rules import SPELL_RULES
-        rule_def = SPELL_RULES.get(clean_spell_name) or {}
+        spell_choice = request.data.get('spell_choice')
+        rule_def = lasting_spells.rule_for_choice(
+            SPELL_RULES.get(clean_spell_name) or {}, clean_spell_name, spell_choice)
         is_srd_spell = bool(rule_def.get('srd'))
         if is_srd_spell:
             is_bonus_action = rule_def['is_bonus_action'] or metamagic == 'quickened'
@@ -1688,6 +1701,19 @@ class CombatActionMixin:
                 session, caster, primary_target, clean_spell_name, repeating, subtle=metamagic == 'subtle')
             if problem:
                 return Response({"error": problem}, status=status.HTTP_400_BAD_REQUEST)
+        harmful = rule_def.get('damage') or rule_def.get('save_type')
+        charmer = next((t for t in targets if t.pk in lasting_spells.charmers_of(caster)), None) if harmful else None
+        if charmer:
+            return Response(
+                {"error": f"{caster.get_name()} is charmed by {charmer.get_name()} and can't harm them."},
+                status=status.HTTP_400_BAD_REQUEST)
+        shielded = lasting_spells.shielded_from(session, caster, spell_level, targets)
+        if shielded and len(shielded) == len(targets):
+            return Response(
+                {"error": f"{shielded[0].get_name()} is inside a Globe of Invulnerability, which stops this spell."},
+                status=status.HTTP_400_BAD_REQUEST)
+        targets = [t for t in targets if t not in shielded and (t.pk == caster.pk or not lasting_spells.away(t))]
+        primary_target = targets[0] if targets else None
 
         # Deduct Metamagic sorcery points once casting is validated
         if metamagic and metamagic_cost > 0:
@@ -1932,7 +1958,8 @@ class CombatActionMixin:
             return Response({"error": str(error)}, status=status.HTTP_400_BAD_REQUEST)
 
         # 5e Counterspell Reaction Interception
-        counter_req = request.data.get('counterspell')
+        counter_req = request.data.get('counterspell') or (
+            None if repeating or metamagic == 'subtle' else counterspell(session, caster, spell_level))
         if counter_req:
             counter_p_id = counter_req.get('participant_id')
             counter_slot = int(counter_req.get('slot_level', 3))
@@ -2317,7 +2344,8 @@ class CombatActionMixin:
 
         # For offensive AoE spells (e.g. Thunderwave, Burning Hands, Cone of Cold),
         # exclude caster from being targeted or damaged by their own blast
-        helps_caster = is_srd_spell and not (rule_def.get('damage') or rule_def.get('save_type'))
+        helps_caster = clean_spell_name == 'calm emotions' or (
+            is_srd_spell and not (rule_def.get('damage') or rule_def.get('save_type')))
         if is_aoe_spell and not is_healing and not helps_caster:
             targets = [t for t in targets if t.id != caster.id]
 
@@ -2360,9 +2388,11 @@ class CombatActionMixin:
             spell_damage_type = srd_cast['damage_type']
             damage2, hit_damage = srd_cast['damage2'], srd_cast['hit_damage']
             waits_in_area = clean_spell_name in lasting_spells.NOTHING_WHEN_CAST or (
-                clean_spell_name == 'flame blade' and not repeating)
+                clean_spell_name in lasting_spells.GIVE_AN_ACTION and not repeating)
             if waits_in_area:
                 save_type = damage_string = ''
+                if clean_spell_name == "dragon's breath":
+                    targets = []  # nobody is breathed at yet
             if rule_def.get('burst') and primary_target:
                 targets = targets + caught_in_burst(session, primary_target, rule_def['burst_radius'], targets)
         elif not damage_string:
@@ -2780,7 +2810,8 @@ class CombatActionMixin:
 
             # Apply spell post-effects (e.g. Shocking Grasp reaction prevention, Ray of Frost speed reduction)
             took_effect = not waits_in_area and (
-                t_save_success is False or (not save_type and attack_hit is not False))
+                t_save_success is False or (not save_type and attack_hit is not False)
+                or (clean_spell_name == 'calm emotions' and t.participant_type == caster.participant_type))
             from combat.spell_rules import apply_spell_post_effects
             post_effects = apply_spell_post_effects(caster, t, spell_name, hit_or_save_failed=took_effect)
             if post_effects:
@@ -2810,7 +2841,11 @@ class CombatActionMixin:
             if took_effect and is_srd_spell:
                 lasting_spells.add_effect(
                     session, caster, t, spell_name, spell_level, save_dc or caster.get_spell_save_dc() or 13, t_cond,
-                    choice=request.data.get('spell_choice'))
+                    choice=spell_choice)
+                special = lasting_spells.special_effect(
+                    session, caster, t, spell_name, spell_choice, spell_level,
+                    save_dc or caster.get_spell_save_dc() or 13)
+                rider_str += f" [{special}]" if special else ''
             elif clean_spell_name == 'ray of enfeeblement' and t_save_success:
                 t.feature_uses = {**(t.feature_uses or {}), 'weakened_by': caster.pk}
                 t.save(update_fields=['feature_uses'])

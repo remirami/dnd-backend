@@ -37,7 +37,7 @@ SHORT_REST_USES = ('stroke_of_luck_used', 'fiendish_resilience_used')
 # What ends when the character's next turn starts
 TURN_FLAGS = (
     'used_this_turn', 'steady_aim', 'steadied', 'free_movement', 'stroke_of_luck_ready', 'eldritch_smite_ready',
-    'quivering_palm_ready', 'hurl_ready',
+    'quivering_palm_ready', 'hurl_ready', 'legendary_spent',
 )
 
 

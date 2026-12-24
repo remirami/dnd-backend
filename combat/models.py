@@ -99,9 +99,10 @@ class CombatSession(models.Model):
                 except Exception:
                     pass
 
+        if previous_participant:
+            previous_participant.refresh_from_db()  # the legendary action may have changed it
         if previous_participant and previous_participant.current_hp > 0:
             from combat.monster_effects import repeat_saves
-            previous_participant.refresh_from_db(fields=['feature_uses'])
             repeat_saves(self, previous_participant)
             from combat.srd_class_triggers import end_turn
             end_turn(self, previous_participant)
@@ -424,6 +425,10 @@ class EnvironmentalEffect(models.Model):
         ('celestial', 'Celestial Light'),
         ('silence', 'Silence'),
         ('storm', 'Storm of Vengeance'),
+        ('wind', 'Strong Wind'),
+        ('ice_wall', 'Wall of Ice'),
+        ('globe', 'Globe of Invulnerability'),
+        ('bead', 'Glowing Bead'),
     ]
     
     combat_session = models.ForeignKey('CombatSession', on_delete=models.CASCADE, related_name='environmental_effects')
@@ -1213,7 +1218,7 @@ class CombatParticipant(models.Model):
     def get_aura_of_protection_bonus(self) -> int:
         """Get the Aura of Protection saving throw bonus affecting this participant."""
         from combat.high_tier_passives import get_aura_of_protection_bonus
-        return get_aura_of_protection_bonus(self)
+        return get_aura_of_protection_bonus(self) + (1 if self.has_buff('warding bond') else 0)
 
     def has_aura_of_courage(self) -> bool:
         """Check if participant has Aura of Courage (Paladin level 10+)."""
@@ -1438,7 +1443,9 @@ class CombatParticipant(models.Model):
             return 0
         speed_penalty = sum(uses.get(key, 0) for key in ('speed_penalty', 'slowed_speed_reduction', 'hamstrung'))
         speed = max(0, base - speed_penalty)
-        from combat.lasting_spells import halves_speed
+        from combat.lasting_spells import halves_speed, is_held
+        if is_held(self):
+            return 0
         return speed // 2 if halves_speed(self) else speed
 
     def get_exhaustion_level(self) -> int:
@@ -1765,8 +1772,8 @@ class CombatParticipant(models.Model):
         if self.has_buff('Befuddlement') or is_silenced(self):
             return False
         enemy = self.resolve_enemy()
-        if not enemy:
-            # Not an enemy - no restrictions
+        if not enemy or getattr(self, 'casts_from_stat_block', False):
+            # Not an enemy, or an action other than Spellcasting (combat.monster_spells counts those)
             return True
         
         # Get enemy's spell from stat block
@@ -1798,6 +1805,8 @@ class CombatParticipant(models.Model):
         Args:
             spell_name: Name of the spell that was cast
         """
+        if getattr(self, 'casts_from_stat_block', False):
+            return
         if not self.resolve_enemy() or not self.can_cast_enemy_spell(spell_name):
             return  # Not an enemy, or no uses left
         
@@ -1805,19 +1814,6 @@ class CombatParticipant(models.Model):
             self.spell_uses_remaining[spell_name] -= 1
             self.save()
     
-    def spent_enemy_spells(self):
-        """Lowercase names of the enemy's limited spells that have no uses left"""
-        enemy = self.resolve_enemy()
-        if not enemy:
-            return set()
-        left = {name.lower(): uses for name, uses in (self.spell_uses_remaining or {}).items()}
-        spent = set()
-        for spell in enemy.spells.prefetch_related('slots'):
-            slots = list(spell.slots.all())
-            if slots and left.get(spell.name.lower(), slots[0].uses) <= 0:
-                spent.add(spell.name.lower())
-        return spent
-
     def reset_enemy_spell_slots(self):
         """Reset all enemy spell uses (for long rest or new day)"""
         if self.encounter_enemy:
@@ -2259,6 +2255,13 @@ class CombatParticipant(models.Model):
                     'actual_damage': actual_damage,
                 }
 
+        if not was_resisted and self.has_buff('warding bond'):
+            actual_damage = amount // 2
+            info = {
+                'type': 'resistance', 'source': 'Warding Bond', 'damage_type': dtype_name,
+                'original_damage': amount, 'actual_damage': actual_damage,
+            }
+
         return actual_damage, info
 
     def take_damage(self, amount, damage_type=None, check_concentration=True, is_critical=False, damage_parts=None):
@@ -2283,8 +2286,9 @@ class CombatParticipant(models.Model):
         else:
             parts = [[amount, dtype_name]]
 
+        from combat.lasting_spells import away, share_of_bond
         results = [self._resist_damage(part, name) for part, name in parts]
-        actual_damage = sum(actual for actual, _ in results)
+        actual_damage = 0 if away(self) else sum(actual for actual, _ in results)
         self.last_damage_dealt = actual_damage
         self.last_resistance_info = self._combine_resistance_info([info for _, info in results if info])
 
@@ -2295,6 +2299,8 @@ class CombatParticipant(models.Model):
         self.undead_fortitude_details = None
         self.last_death_ward_triggered = False
         concentration_broken = False
+        if actual_damage > 0:
+            share_of_bond(self, actual_damage)
 
         # Temporary Hit Points absorb incoming damage first per 5e rules
         cur_thp = self.temporary_hp
@@ -2722,7 +2728,8 @@ class CombatParticipant(models.Model):
     def get_spell_save_dc(self, ability=None):
         """Calculate spell save DC: 8 + proficiency + ability modifier, adjusted by 2024 exhaustion"""
         if not self.character:
-            base_dc = 13
+            from combat.monster_spells import save_dc
+            base_dc = save_dc(self) or 13
         elif hasattr(self.character, 'stats') and self.character.stats and self.character.stats.spell_save_dc:
             base_dc = self.character.stats.spell_save_dc
         else:

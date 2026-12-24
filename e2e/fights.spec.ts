@@ -171,12 +171,25 @@ test("a Giant Spider's web restrains, and its bite deals two types of damage", a
   });
 });
 
-test('an Adult Red Dragon breathes fire and casts Fireball only once', async ({ startFight }) => {
+test('an Adult Red Dragon breathes fire and casts spells, Fireball only once', async ({ startFight }) => {
   const fight = await startFight('Adult Red Dragon');
   for (let turn = 0; turn < 8; turn++) await fight.endTurn();
   const names = (await fight.actions()).map((a) => a.attack_name);
   expect(names).toContain('Fire Breath');
-  expect(names.filter((name) => name === 'Fireball')).toHaveLength(1);
+  // It chooses between its spells, but has one Fireball a day
+  expect(names.filter((name) => name === 'Fireball').length).toBeLessThanOrEqual(1);
+  expect(names.some((name) => ['Fireball', 'Scorching Ray', 'Command'].includes(name))).toBe(true);
+});
+
+test('a Mage casts from its own spells and keeps to their daily uses', async ({ page, startFight }) => {
+  const fight = await startFight('Mage');
+  const cast = async (name: string) => (await fight.actions()).filter((a) => a.attack_name === name).length;
+  await fight.endTurnsUntil(async () => (await cast('Fireball')) + (await cast('Cone of Cold')) > 0);
+  await expect(page.getByText(/Mage casts/).first()).toBeAttached();
+  for (let turn = 0; turn < 5; turn++) await fight.endTurn();
+  expect(await cast('Fireball')).toBeLessThanOrEqual(2);
+  expect(await cast('Cone of Cold')).toBeLessThanOrEqual(1);
+  expect(await cast('Misty Step')).toBeLessThanOrEqual(3);
 });
 
 test('a spell cast on the page follows SRD 5.2', async ({ page, startFight }) => {

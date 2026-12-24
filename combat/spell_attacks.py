@@ -143,7 +143,12 @@ def shield_deflects(session, attacker, target, attack_total, target_ac):
     """Cast Shield as a reaction if the target can and its +5 AC would turn this hit into a miss."""
     if attack_total >= target_ac + 5 or not target.can_use_reaction() or target.is_incapacitated():
         return False
-    if target.participant_type == 'enemy':
+    from combat.monster_spells import shield_ready, spend_reaction_spell
+    spell = shield_ready(target)
+    if spell:
+        has_shield = True
+        spend_reaction_spell(target, spell)
+    elif target.participant_type == 'enemy':
         spell_uses = target.spell_uses_remaining or {}
         has_shield = (
             spell_uses.get('Shield', 0) > 0 or spell_uses.get('shield', 0) > 0

@@ -96,7 +96,8 @@ class MonsterActionTests(MonsterFightCase):
 
     def test_multiattack_is_played_out(self):
         dragon = self.monster('Adult Red Dragon', recharge_state={'Fire Breath': False})
-        with patch('combat.combat_ai._get_ready_special_action', return_value=None):
+        with patch('combat.combat_ai._get_ready_special_action', return_value=None), \
+                patch('combat.monster_spells.plan_spell', return_value=None):
             attacks = [a for a in resolve_enemy_turn(self.session, dragon) if a.get('type') == 'attack']
         self.assertGreaterEqual(len(attacks), 1)
         self.assertEqual(dragon.resolve_enemy().multiattack.sequence, [{'action_name': 'Rend', 'count': 3}])
@@ -146,9 +147,11 @@ class MonsterActionTests(MonsterFightCase):
         self.hero.current_hp = self.hero.max_hp = 5000
         self.hero.save()
         dragon = self.monster('Adult Red Dragon', legendary_actions_max=3, legendary_actions_remaining=3)
-        self.assertEqual(execute_ai_legendary_action(self.session, dragon)['action_name'], 'Pounce')
+        with patch('combat.monster_spells.plan_spell', return_value=None):
+            self.assertEqual(execute_ai_legendary_action(self.session, dragon)['action_name'], 'Pounce')
         bronze = self.monster('Ancient Bronze Dragon', legendary_actions_max=3, legendary_actions_remaining=3)
-        with patch('combat.combat_ai.roll_d20', return_value=(1, '1')):
+        with patch('combat.monster_spells.plan_spell', return_value=None), \
+                patch('combat.combat_ai.roll_d20', return_value=(1, '1')):
             used = {execute_ai_legendary_action(self.session, bronze)['action_name'] for _ in range(2)}
         self.assertEqual(used, {'Pounce', 'Thunderclap'})
         self.assertIn('deafened', self.conditions())

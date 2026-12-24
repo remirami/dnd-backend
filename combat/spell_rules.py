@@ -1390,6 +1390,13 @@ BUFF_SPELL_RULES = {
         'immune_conditions': ['charmed', 'frightened'],
         'description': 'Protected against aberrations, celestials, elementals, fey, fiends, and undead. Their attacks have Disadvantage against the target, and target cannot be charmed, frightened, or possessed by them.',
     },
+    'warding bond': {
+        'name': 'Warding Bond',
+        'base_level': 2,
+        'requires_concentration': False,
+        'ac_bonus': 1,
+        'description': '+1 to AC and saving throws and resistance to all damage. The caster takes the same damage.',
+    },
     'shield of faith': {
         'name': 'Shield of Faith',
         'base_level': 1,
