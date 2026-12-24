@@ -179,6 +179,13 @@ REST_FRAMEWORK = {
     },
 }
 
+if 'test' in sys.argv or 'test_coverage' in sys.argv:
+    # Every test's user has the same id, so all tests together count as one user.
+    # Only the limits against guessing passwords have tests of their own.
+    for scope in REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']:
+        if scope not in ('login', 'password_reset'):
+            REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'][scope] = '1000000/minute'
+
 # JWT Settings
 from datetime import timedelta
 
