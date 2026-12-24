@@ -98,11 +98,9 @@ def resolve_enemy_turn(session, participant):
         participant.save(update_fields=['action_used', 'attacks_remaining'])
         return actions
     
-    if (participant.feature_uses or {}).get('retching'):  # Stinking Cloud
-        return [{
-            'type': 'skip',
-            'message': f"{participant.get_name()} retches in the Stinking Cloud and cannot take actions.",
-        }]
+    lost_turn = (participant.feature_uses or {}).get('loses_turn')  # such as in a Stinking Cloud
+    if lost_turn:
+        return [{'type': 'skip', 'message': f"{participant.get_name()} {lost_turn}."}]
 
     # Get all living player targets
     targets = list(
@@ -1558,6 +1556,11 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
         damage_parts = _parse_damage_parts(damage_str, is_critical)
         damage_amount = max(1, sum(amount for amount, _ in damage_parts))
         damage_type = ' and '.join(dict.fromkeys(name for _, name in damage_parts))
+        from combat.lasting_spells import damage_lost, holy_aura_blinds
+        enfeebled = damage_lost(attacker)
+        if enfeebled:
+            damage_parts[0] = (max(0, damage_parts[0][0] - enfeebled), damage_parts[0][1])
+            damage_amount = max(1, sum(amount for amount, _ in damage_parts))
         damage_parts, reaction = react_to_hit(target, damage_parts)
         if reaction:
             damage_amount = sum(amount for amount, _ in damage_parts)
@@ -1602,7 +1605,8 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
         result['damage_type'] = damage_type
         result['target_hp_after'] = target.current_hp
         result['target_killed'] = target_killed
-        answer = was_hit(session, attacker, target, is_melee)
+        answer = ' '.join(filter(None, [
+            holy_aura_blinds(session, attacker, target, is_melee), was_hit(session, attacker, target, is_melee)]))
         if answer:
             result['reaction'] = ' '.join(filter(None, [result.get('reaction'), answer]))
 

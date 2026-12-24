@@ -40,6 +40,16 @@ class Fight {
     }, { timeout: 20_000 }).toBeTruthy();
   }
 
+  /** Some battlefields start with a pillar between the two, which blocks spells. */
+  async letMonsterComeClose() {
+    await this.endTurnsUntil(async () => {
+      const { participants } = await this.session();
+      const hero = participants.find((p: { id: number }) => p.id === this.hero);
+      const monster = participants.find((p: { id: number }) => p.id !== this.hero);
+      return Math.abs(hero.position_x - monster.position_x) <= 5 && Math.abs(hero.position_y - monster.position_y) <= 5;
+    });
+  }
+
   /** End turns until something has happened. The dice are real, so it may take a few. */
   async endTurnsUntil(happened: () => Promise<boolean>, turns = 10) {
     for (let turn = 0; turn < turns; turn++) {
@@ -207,11 +217,7 @@ test('a Moonbeam stays, burns the bear each turn, and is moved without another s
   // Its 42 hit points outlast two beams of 2d10
   const fight = await startFight('Polar Bear', data().moonCaster);
   const bear = async () => (await fight.session()).participants.find((p: { id: number }) => p.id !== fight.hero);
-  // Some battlefields start with a pillar between the two, so let the bear come close
-  await fight.endTurnsUntil(async () => {
-    const [hero, other] = [await fight.heroState(), await bear()];
-    return Math.abs(hero.position_x - other.position_x) <= 5 && Math.abs(hero.position_y - other.position_y) <= 5;
-  });
+  await fight.letMonsterComeClose();
   const slotsUsed = async () => (await fight.heroState()).character.stats.expended_spell_slots?.['2'] ?? 0;
   const before = await slotsUsed();
   const castMoonbeam = async () => {
@@ -232,6 +238,29 @@ test('a Moonbeam stays, burns the bear each turn, and is moved without another s
   expect(await slotsUsed()).toBe(before + 1);
   await fight.endTurnsUntil(async () => (await fight.actions()).some((a) => /(is in|enters) Moonbeam/.test(a.description)), 1);
   await castMoonbeam();
+  expect(await slotsUsed()).toBe(before + 1);
+});
+
+test('Heat Metal burns again as a Bonus Action, without another slot', async ({ page, startFight }) => {
+  const fight = await startFight('Ogre', data().metalCaster);
+  await fight.letMonsterComeClose();
+  const slotsUsed = async () => (await fight.heroState()).character.stats.expended_spell_slots?.['2'] ?? 0;
+  const before = await slotsUsed();
+  const casts = async () => (await fight.actions()).filter((a) => a.attack_name === 'Heat Metal').length;
+  const castHeatMetal = async () => {
+    const earlier = await casts();
+    await page.getByRole('button', { name: /Spellbook/ }).first().click();
+    await page.getByRole('button', { name: /Heat Metal/ }).first().click();
+    await page.getByRole('button', { name: 'Cast Heat Metal' }).click();
+    await expect.poll(casts).toBeGreaterThan(earlier);
+  };
+  await castHeatMetal();
+  expect((await fight.heroState()).action_used).toBe(true);
+  expect(await slotsUsed()).toBe(before + 1);
+  await fight.endTurn();
+  await castHeatMetal();
+  const hero = await fight.heroState();
+  expect([hero.action_used, hero.bonus_action_used]).toEqual([false, true]);
   expect(await slotsUsed()).toBe(before + 1);
 });
 

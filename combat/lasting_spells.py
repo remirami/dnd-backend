@@ -9,6 +9,7 @@ Where the rules let a creature free itself with an action (such as from a Web), 
 end of its turn instead, as it does against monsters' webs.
 """
 import math
+import random
 
 from bestiary.models import Condition
 from combat.srd_class_features import damage_share, roll_save
@@ -27,17 +28,22 @@ ROUNDS_IN_A_MINUTE = 10
 #   counts     it takes three successes or three failures; the value is the condition after three failures
 #   no_sight   it only saves when it can't see the caster
 #   caster_turn  ends when the caster's next turn starts
+#   caster_end  ends when the caster's next turn ends
+#   torments   (dice, more dice per slot level, type) at the start of each of the caster's turns
 #   heal       hit points at the start of each of its turns
 EFFECTS = {
     'acid arrow': {'later': ('2d4', 1, 'acid')},
     'animal friendship': {'on_damage': 'ends'},
     'bane': {},
     'befuddlement': {},
+    'bestow curse': {},
     'black tentacles': {'save': 'end'},
     'blindness/deafness': {'save': 'end'},
     'charm monster': {'on_damage': 'ends'},
     'charm person': {'on_damage': 'ends'},
     'compulsion': {'save': 'end'},
+    'confusion': {'save': 'end'},
+    'conjure fey': {'caster_turn': True},
     'contagion': {'save': 'end', 'also': ('poisoned',), 'counts': 'poisoned'},
     'dominate beast': {'on_damage': 'save'},
     'dominate monster': {'on_damage': 'save'},
@@ -47,13 +53,16 @@ EFFECTS = {
     'faerie fire': {},
     'fear': {'save': 'end', 'no_sight': True},
     'flesh to stone': {'save': 'end', 'counts': 'petrified'},
+    'heat metal': {'caster_turn': True},
     'hideous laughter': {'save': 'end', 'also': ('incapacitated',), 'on_damage': 'save'},
     'hold monster': {'save': 'end'},
     'hold person': {'save': 'end'},
     'hypnotic pattern': {'also': ('incapacitated',), 'on_damage': 'ends'},
     'irresistible dance': {'save': 'end'},
     'mass suggestion': {'on_damage': 'ends'},
+    'phantasmal force': {'save': 'end', 'torments': ('2d8', 0, 'psychic')},
     'phantasmal killer': {'save': 'end', 'on_fail': ('4d10', 1, 'psychic')},
+    'ray of enfeeblement': {'save': 'end'},
     'regenerate': {'heal': 1},
     'searing smite': {'save': 'end', 'ability': 'CON', 'burn': ('1d6', 1, 'fire')},
     'shining smite': {},
@@ -61,6 +70,7 @@ EFFECTS = {
     'slow': {'save': 'end'},
     'suggestion': {'on_damage': 'ends'},
     'sunbeam': {'caster_turn': True},
+    'telekinesis': {'caster_end': True},
     'vitriolic sphere': {'later': ('5d4', 0, 'acid')},
     'weird': {'save': 'end', 'on_fail': ('5d10', 0, 'psychic')},
 }
@@ -73,31 +83,63 @@ _WITHOUT_CONCENTRATION = {'blindness/deafness', 'charm monster', 'charm person',
 #   row     how the battlefield shows it: effect type and kind
 #   when    'start' or 'end' of a creature's turn in the area
 #   enter   whether walking into it counts too
-#   follows it surrounds the caster, and only affects the caster's foes
+#   foes    it only affects the caster's foes
+#   follows the same, and it surrounds the caster
 #   drifts  how far it moves away at the start of the caster's turns
+#   moves   how far the caster can move it by using the spell again
+#   on_cast it affects those in it as soon as it appears, by itself
+#   heals   (dice, more dice per slot level) for the caster's side, instead of harm
+#   flat    a fixed amount of damage, and the total after which the spell is over
 AREAS = {
     'black tentacles': {'row': ('terrain', 'thick_vegetation'), 'radius': 10, 'square': True, 'when': 'end', 'enter': True},
+    'blade barrier': {'row': ('hazard', 'blades'), 'radius': 10, 'when': 'end', 'enter': True},
     'cloudkill': {'row': ('hazard', 'cloudkill'), 'radius': 20, 'when': 'end', 'enter': True, 'drifts': 10},
+    'conjure animals': {
+        'row': ('hazard', 'spirits'), 'radius': 10, 'when': 'end', 'enter': True, 'foes': True, 'moves': 30},
+    'conjure celestial': {
+        'row': ('hazard', 'celestial'), 'radius': 10, 'when': 'end', 'enter': True, 'moves': 30, 'on_cast': True,
+        'heals': ('4d12', 1)},
+    # A spirit of 10 by 10 feet, and the 5 feet around it
+    'conjure elemental': {'row': ('hazard', 'spirits'), 'radius': 10, 'square': True, 'when': 'start', 'foes': True},
+    'conjure minor elementals': {'row': ('hazard', 'spirits'), 'radius': 15, 'follows': True},
     'conjure woodland beings': {
         'row': ('hazard', 'spirits'), 'radius': 10, 'when': 'end', 'enter': True, 'follows': True,
         'save': 'WIS', 'damage': ('5d8', 1, 'force')},
+    'earthquake': {'row': ('terrain', 'rubble'), 'radius': 100},
     'entangle': {'row': ('terrain', 'thick_vegetation'), 'radius': 10, 'square': True},
     'grease': {'row': ('terrain', 'mud'), 'radius': 5, 'square': True, 'when': 'end', 'enter': True},
+    'guardian of faith': {
+        'row': ('hazard', 'spirits'), 'radius': 10, 'when': 'start', 'enter': True, 'foes': True, 'flat': (20, 60)},
+    'holy aura': {'row': ('hazard', 'celestial'), 'radius': 30, 'follows': True},
     'incendiary cloud': {'row': ('hazard', 'fire_cloud'), 'radius': 20, 'when': 'end', 'enter': True, 'drifts': 10},
     'insect plague': {'row': ('hazard', 'insects'), 'radius': 20, 'when': 'end', 'enter': True},
     'moonbeam': {'row': ('hazard', 'moonbeam'), 'radius': 5, 'when': 'end', 'enter': True},
+    'silence': {'row': ('hazard', 'silence'), 'radius': 20},
     'sleet storm': {'row': ('terrain', 'ice'), 'radius': 20, 'when': 'start', 'enter': True},
     'spike growth': {'row': ('hazard', 'spike_growth'), 'radius': 20},
     'spirit guardians': {'row': ('hazard', 'spirits'), 'radius': 15, 'when': 'end', 'enter': True, 'follows': True},
     'stinking cloud': {'row': ('hazard', 'poison_gas'), 'radius': 20, 'when': 'start'},
+    'storm of vengeance': {'row': ('hazard', 'storm'), 'radius': 300},
+    'wall of thorns': {
+        'row': ('terrain', 'thick_vegetation'), 'radius': 10, 'when': 'end', 'enter': True,
+        'damage': ('7d8', 1, 'slashing')},
     'wall of fire': {'row': ('hazard', 'wall_of_fire'), 'radius': 15, 'when': 'end', 'enter': True, 'no_save': True},
     'web': {'row': ('terrain', 'thick_vegetation'), 'radius': 10, 'square': True, 'when': 'start', 'enter': True},
 }
-# By the rules nothing happens to the creatures in the area until their turn
-NOTHING_WHEN_CAST = {'sleet storm', 'stinking cloud', 'web'}
+# Casting these does nothing yet to the creatures in the area: that comes on their turn, or from the area itself
+NOTHING_WHEN_CAST = {
+    'conjure animals', 'conjure celestial', 'conjure elemental', 'guardian of faith', 'sleet storm',
+    'stinking cloud', 'web'}
 
-# Spells whose effect can be repeated on later turns without another slot
-REPEATABLE = {'arcane sword', 'call lightning', 'eyebite', 'moonbeam', 'sunbeam', 'vampiric touch'}
+# Spells whose effect can be repeated on later turns without another slot, and what that takes
+REPEATABLE = {
+    'arcane sword': 'bonus', 'call lightning': 'action', 'conjure animals': 'free', 'conjure celestial': 'free',
+    'conjure fey': 'bonus', 'eyebite': 'action', 'flame blade': 'action', 'heat metal': 'bonus',
+    'moonbeam': 'action', 'sunbeam': 'action', 'telekinesis': 'action', 'vampiric touch': 'action',
+}
+# Creatures that wear or hold nothing made of metal
+_WITHOUT_METAL = {'beast', 'dragon', 'elemental', 'ooze', 'plant'}
+ELEMENTS = ('acid', 'cold', 'fire', 'lightning')
 
 
 def _clean(spell_name):
@@ -158,7 +200,13 @@ def affected_by(creature, spell_name):
     return any(effect['spell'] == spell_name for effect in effects_on(creature))
 
 
-def add_effect(session, caster, target, spell_name, spell_level, dc, condition=None):
+def needs_concentration(spell_name, spell_level):
+    if _clean(spell_name) == 'bestow curse' and (spell_level or 0) >= 5:
+        return False
+    return bool(_rule(spell_name).get('requires_concentration'))
+
+
+def add_effect(session, caster, target, spell_name, spell_level, dc, condition=None, choice=None):
     """
     Remember what the spell keeps doing to a creature that it just affected. Call it once the attack
     has hit or the save has failed. `condition` is the condition that the spell gave.
@@ -166,7 +214,7 @@ def add_effect(session, caster, target, spell_name, spell_level, dc, condition=N
     """
     name, rule = _clean(spell_name), _rule(spell_name)
     settings = EFFECTS.get(name)
-    concentration = bool(rule.get('requires_concentration'))
+    concentration = needs_concentration(name, spell_level)
     if settings is None and not (condition and concentration):
         return None
     if target.current_hp <= 0:
@@ -178,9 +226,20 @@ def add_effect(session, caster, target, spell_name, spell_level, dc, condition=N
     effect = {
         'spell': name, 'name': rule.get('name') or spell_name, 'caster': caster.pk, 'dc': dc,
         'concentration': concentration and not settings.get('later'),
-        'conditions': [condition.name.lower()] if condition else [],
+        'conditions': [condition.name.lower()] if condition else [], 'round': session.current_round,
         'until': session.current_round + ROUNDS_IN_A_MINUTE if _lasts_a_minute(name) else None,
     }
+    if name == 'bestow curse':
+        choices = [c['value'] for c in rule['choices']]
+        effect['choice'] = choice if choice in choices else choices[0]
+        if levels > 0:
+            effect['until'] = None  # longer than any fight
+        if effect['choice'] == 'turns':
+            effect['ability'] = 'WIS'
+    if name == 'telekinesis':  # it holds one creature at a time
+        for other in session.participants.exclude(pk=target.pk):
+            for held in [e for e in effects_on(other) if e['spell'] == name and e['caster'] == caster.pk]:
+                _take_off(other, held)
     for extra in settings.get('also', ()):
         if extra not in effect['conditions'] and name != 'sleep':
             found = Condition.objects.filter(name__iexact=extra).first() or Condition.objects.create(name=extra)
@@ -190,10 +249,10 @@ def add_effect(session, caster, target, spell_name, spell_level, dc, condition=N
             effect['conditions'].append(extra)
     if settings.get('save') or settings.get('on_damage') == 'save':
         effect['ability'] = settings.get('ability') or rule.get('save_type')
-    for key in ('save', 'on_damage', 'counts', 'no_sight', 'caster_turn', 'heal'):
+    for key in ('save', 'on_damage', 'counts', 'no_sight', 'caster_turn', 'caster_end', 'heal'):
         if key in settings:
             effect[key] = settings[key]
-    for key in ('burn', 'later', 'on_fail'):
+    for key in ('burn', 'later', 'on_fail', 'torments'):
         if key in settings:
             dice, more, damage_type = settings[key]
             effect[key] = [_dice(dice, more, levels), damage_type]
@@ -358,14 +417,15 @@ def _spell_places(session):
 
 
 def halves_speed(creature):
-    """Slow, and an enemy's Spirit Guardians."""
+    """Slow, and an enemy's Spirit Guardians or minor elementals."""
     if affected_by(creature, 'slow'):
         return True
     session = creature.combat_session
     # A creature's speed is asked for often, so look for the spirits once per turn
     now = (session.current_round, session.current_turn_index)
     if getattr(session, '_spirits_at', None) != now:
-        session._spirits = list(_areas(session).filter(spell__name='spirit guardians').select_related('caster'))
+        session._spirits = list(_areas(session).filter(
+            spell__name__in=['spirit guardians', 'conjure minor elementals']).select_related('caster'))
         session._spirits_at = now
     return any(_can_affect(area, creature) and _is_in(area, creature) for area in session._spirits)
 
@@ -383,7 +443,7 @@ def _place(area, x, y):
         area.hazard_area_x, area.hazard_area_y = x, y
 
 
-def start_area(session, caster, spell_name, spell_level, dc, x, y, targets=()):
+def start_area(session, caster, spell_name, spell_level, dc, x, y, targets=(), damage_type=None):
     """
     Put the spell on the battlefield, or move it there if the caster repeats it. `targets` already
     saved against it this turn. Returns the area, or None if the spell doesn't stay anywhere.
@@ -398,6 +458,10 @@ def start_area(session, caster, spell_name, spell_level, dc, x, y, targets=()):
         x, y = caster.position_x, caster.position_y
     concentration = bool(rule.get('requires_concentration'))
     area = _areas(session).filter(caster=caster, spell__name=name).first() if concentration else None
+    if area and settings.get('moves'):
+        path = straight_path(*_center(area), x, y)[:settings['moves'] // 5 + 1]
+        _carry_along(session, area, path)
+        return area
     if area is None:
         kind, detail = settings['row']
         area = EnvironmentalEffect(combat_session=session, effect_type=kind, caster=caster)
@@ -407,7 +471,7 @@ def start_area(session, caster, spell_name, spell_level, dc, x, y, targets=()):
             area.hazard_type, area.hazard_area_radius = detail, settings['radius']
     area.spell = {
         'name': name, 'title': rule['name'], 'level': spell_level or rule['base_level'], 'dc': dc,
-        'concentration': concentration,
+        'concentration': concentration, 'round': session.current_round, 'type': damage_type,
         'until': session.current_round + ROUNDS_IN_A_MINUTE if _lasts_a_minute(name) else None,
     }
     _place(area, x, y)
@@ -415,6 +479,8 @@ def start_area(session, caster, spell_name, spell_level, dc, x, y, targets=()):
     area.save()
     for target in targets:
         _had_its_turn(session, area, target)
+    if settings.get('on_cast') and _has_map(session):
+        _strike_all(session, area)
     return area
 
 
@@ -434,9 +500,12 @@ def _is_in(area, creature, at=None):
 
 
 def _can_affect(area, creature):
+    settings = AREAS[area.spell['name']]
+    if settings.get('heals') and creature.participant_type == area.caster.participant_type:
+        return not creature.is_spell_object() and not creature.is_dead()
     if creature.pk == area.caster_id or creature.is_spell_object() or creature.current_hp <= 0:
         return False
-    if AREAS[area.spell['name']].get('follows'):
+    if settings.get('follows') or settings.get('foes'):
         return creature.participant_type != area.caster.participant_type
     return True
 
@@ -458,6 +527,12 @@ def _strike(session, area, creature, by_entering=False):
         return
     spell = area.spell
     settings, rule = AREAS[spell['name']], _rule(spell['name'])
+    if settings.get('heals') and creature.participant_type == area.caster.participant_type:
+        _heal_in(session, area, creature)
+        return
+    if spell['name'] == 'conjure elemental' and any(
+            affected_by(p, 'conjure elemental') for p in session.participants.all()):
+        return  # the spirit holds one creature at a time
     ability = settings.get('save') or rule.get('save_type')
     line = f"{creature.get_name()} {'enters' if by_entering else 'is in'} {spell['title']}"
     if settings.get('no_save'):
@@ -469,13 +544,43 @@ def _strike(session, area, creature, by_entering=False):
         (rule['damage'], rule.get('upcast_dice') or 0, rule['damage_type']) if rule.get('damage') else None)
     if damage:
         dice, more, damage_type = damage
+        damage_type = spell.get('type') or damage_type
         share = 1 if settings.get('no_save') else damage_share(
             creature, ability, saved, bool(settings.get('damage')) or rule.get('half_on_save'))
         amount = calculate_damage(_dice(dice, more, spell['level'] - rule['base_level']))[0]
         line += f' and {_hurt(creature, int(amount * share), damage_type)}'
+    elif settings.get('flat'):
+        amount, limit = settings['flat']
+        share = damage_share(creature, ability, saved, True)
+        line += f" and {_hurt(creature, int(amount * share), 'radiant')}"
+        spell['dealt'] = spell.get('dealt', 0) + creature.last_damage_dealt
+        if spell['dealt'] >= limit:
+            area.is_active = False
+            line += f". The {spell['title']} has dealt {limit} damage and vanishes"
+        area.save(update_fields=['spell', 'is_active'])
     if not saved and creature.current_hp > 0:
         line += _condition_of_area(session, area, creature, rule)
     _log(session, creature, f'{line}.', damage=creature.last_damage_dealt if damage else None)
+
+
+def _heal_in(session, area, creature):
+    from combat.spell_rules import can_heal_target
+    from combat.srd_casting import spellcasting_modifier
+    if creature.current_hp >= creature.max_hp or not can_heal_target(creature, area.spell['name']):
+        return
+    dice, more = AREAS[area.spell['name']]['heals']
+    levels = area.spell['level'] - _rule(area.spell['name'])['base_level']
+    before = creature.current_hp
+    creature.heal(max(1, calculate_damage(_dice(dice, more, levels))[0] + spellcasting_modifier(area.caster)))
+    _log(session, creature,
+         f"{creature.get_name()} regains {creature.current_hp - before} HP in {area.spell['title']}.")
+
+
+def _strike_all(session, area):
+    """The area affects everyone in it at once."""
+    for creature in session.participants.filter(is_active=True):
+        if _can_affect(area, creature) and _is_in(area, creature):
+            _strike(session, area, creature)
 
 
 def _condition_of_area(session, area, creature, rule):
@@ -484,19 +589,23 @@ def _condition_of_area(session, area, creature, rule):
     if not rule.get('condition'):
         return ''
     condition = auto_apply_condition_from_spell(creature, name)
-    if name == 'sleet storm' and creature.is_concentrating:
+    if name in ('earthquake', 'sleet storm') and creature.is_concentrating:
         lose_concentration(creature)
     if not condition:
         return f" (immune to {rule['condition']})"
     if name == 'stinking cloud':
         _uses(creature)['retching'] = True
-        creature.action_used = creature.bonus_action_used = True
-        creature.attacks_remaining = 0
-        creature.save(update_fields=['feature_uses', 'action_used', 'bonus_action_used', 'attacks_remaining'])
+        _lose_actions(creature, 'retches in the Stinking Cloud and cannot take actions')
         return ' and is poisoned: it can\'t take an action this turn'
     if condition.name.lower() != 'prone':
         caster = area.caster
-        add_effect(session, caster, creature, name, area.spell['level'], area.spell['dc'], condition)
+        effect = add_effect(session, caster, creature, name, area.spell['level'], area.spell['dc'], condition)
+        if name == 'conjure elemental' and effect:
+            # It saves at the start of its turns, and is hurt again when it fails
+            levels = area.spell['level'] - rule['base_level']
+            effect.update(save='start', ability='DEX', on_fail=[
+                _dice('4d8', 0, levels), area.spell.get('type') or rule['damage_type']])
+            _save(creature)
     return f' and is {condition.name.lower()}'
 
 
@@ -538,7 +647,7 @@ def after_move(session, mover, path):
                 text = _hurt(mover, calculate_damage(f'{2 * steps}d4')[0], 'piercing')
                 _log(session, mover, f'{mover.get_name()} walks {5 * steps} ft through Spike Growth and {text}.',
                      damage=mover.last_damage_dealt)
-        elif settings.get('enter') and not inside[0] and any(inside):
+        elif settings.get('enter') and not inside[0] and any(inside) and area.is_active:
             _strike(session, area, mover, by_entering=True)
             if mover.current_hp <= 0 or mover.has_condition('restrained'):
                 _stop_at(session, mover, path[inside.index(True)], start)
@@ -557,13 +666,15 @@ def _stop_at(session, mover, place, start):
 
 def _carry_along(session, area, path):
     """The area moved with its caster: it affects those it reached on the way."""
-    others = [p for p in session.participants.filter(is_active=True, current_hp__gt=0) if _can_affect(area, p)]
+    others = [p for p in session.participants.filter(is_active=True) if _can_affect(area, p)]
     before = {p.pk for p in others if _is_in(area, p)}
     reached = set()
     for x, y in path[1:]:
         _place(area, x, y)
         reached |= {p.pk for p in others if _is_in(area, p)}
     area.save()
+    if AREAS[area.spell['name']].get('when') is None:
+        return  # it does nothing by itself
     for creature in others:
         if creature.pk in reached - before:
             _strike(session, area, creature, by_entering=True)
@@ -610,12 +721,25 @@ def start_turn(session, creature):
     creature.refresh_from_db()
     for other in session.participants.exclude(pk=creature.pk):
         for effect in list(effects_on(other)):
-            if effect.get('caster_turn') and effect['caster'] == creature.pk:
+            if effect['caster'] != creature.pk:
+                continue
+            if effect.get('caster_turn'):
                 _take_off(other, effect)
+            elif effect.get('torments') and other.current_hp > 0:
+                dice, damage_type = effect['torments']
+                text = _hurt(other, calculate_damage(dice)[0], damage_type)
+                _log(session, creature, f"{other.get_name()} {text} from {effect['name']}.", target=other,
+                     damage=other.last_damage_dealt)
+        if _uses(other).get('weakened_by') == creature.pk:
+            other.feature_uses.pop('weakened_by')
+            _save(other)
     if _has_map(session):
         for area in _areas(session).filter(caster=creature).select_related('caster'):
             if AREAS[area.spell['name']].get('drifts'):
                 _drift(session, area, creature)
+            elif area.spell['name'] == 'storm of vengeance':
+                _storm(session, area, creature)
+        creature.refresh_from_db()
     if creature.current_hp <= 0:
         return
     for effect in list(effects_on(creature)):
@@ -630,9 +754,120 @@ def start_turn(session, creature):
             # Searing Smite is the one that allows its save right after the damage
             if effect['spell'] == 'searing smite' and creature.current_hp > 0:
                 _save_against(session, creature, effect)
+        if effect['spell'] == 'confusion' and creature.current_hp > 0:
+            _confused(session, creature)
+        if effect.get('save') == 'start' and creature.current_hp > 0:
+            _save_against(session, creature, effect)
+            for area in _areas_named(session, effect['spell']):
+                _had_its_turn(session, area, creature)  # freed, it isn't caught again at once
+        if effect.get('choice') == 'turns' and creature.current_hp > 0:
+            saved, text = roll_save(creature, 'WIS', effect['dc'])
+            if not saved:
+                _lose_actions(creature, 'is cursed and can only dodge')
+                _uses(creature)['dodge_active'] = True
+                _save(creature)
+            _log(session, creature,
+                 f"{creature.get_name()} {text} against {effect['name']}{'' if saved else ' and can only dodge this turn'}.")
         if creature.current_hp <= 0:
             return
     _in_areas(session, creature, 'start')
+
+
+def _lose_actions(creature, why, may_move=True):
+    """The creature can't act this turn. `why` is for the log of a monster's turn."""
+    uses = _uses(creature)
+    uses['loses_turn'] = why
+    if not may_move:
+        uses['steadied'] = True
+    creature.action_used = creature.bonus_action_used = True
+    creature.attacks_remaining = 0
+    creature.save(update_fields=['feature_uses', 'action_used', 'bonus_action_used', 'attacks_remaining'])
+
+
+def _confused(session, creature):
+    """Confusion: 1d10 decides what the creature does with its turn."""
+    creature.bonus_action_used = creature.reaction_used = True
+    creature.save(update_fields=['bonus_action_used', 'reaction_used'])
+    if creature.is_incapacitated():
+        return
+    roll = random.randint(1, 10)
+    line = f'{creature.get_name()} is confused (rolled {roll}) and '
+    if roll == 1:
+        _log(session, creature, line + 'wanders off.')
+        _wander(session, creature)
+        _lose_actions(creature, 'is confused and wanders off', may_move=False)
+    elif roll <= 6:
+        _log(session, creature, line + 'does nothing.')
+        _lose_actions(creature, 'is confused and does nothing', may_move=False)
+    elif roll <= 8:
+        near = [p for p in session.participants.filter(is_active=True, current_hp__gt=0).exclude(pk=creature.pk)
+                if not p.is_spell_object() and creature.get_distance_to(p) <= creature.get_reach()]
+        if near and _has_map(session):
+            victim = random.choice(near)
+            _log(session, creature, line + f'attacks {victim.get_name()}.')
+            _attack_wildly(session, creature, victim)
+            creature.refresh_from_db()
+        else:
+            _log(session, creature, line + 'finds nobody to attack.')
+        _lose_actions(creature, 'is confused and does nothing else', may_move=False)
+    else:
+        _log(session, creature, line + 'keeps its wits this turn, but can\'t take Bonus Actions or Reactions.')
+
+
+def _wander(session, creature):
+    dx, dy = random.choice([(0, -5), (5, 0), (0, 5), (-5, 0)])
+    path = [(creature.position_x, creature.position_y)]
+    if not _has_map(session) or creature.has_condition('grappled') or creature.has_condition('restrained'):
+        return
+    taken = {cell for p in session.participants.filter(is_active=True, current_hp__gt=0).exclude(pk=creature.pk)
+             if not p.is_spell_object() for cell in map(tuple, p.get_occupied_cells())}
+    cells = [(x - creature.position_x, y - creature.position_y) for x, y in creature.get_occupied_cells()]
+    for _ in range(creature.speed // 5):
+        x, y = path[-1][0] + dx, path[-1][1] + dy
+        covered = [(x + cx, y + cy) for cx, cy in cells]
+        if any(not (0 <= cx <= 45 and 0 <= cy <= 35) or (cx, cy) in taken for cx, cy in covered):
+            break
+        path.append((x, y))
+    if len(path) > 1:
+        creature.position_x, creature.position_y = path[-1]
+        creature.save(update_fields=['position_x', 'position_y'])
+        after_move(session, creature, path)
+
+
+def _attack_wildly(session, creature, victim):
+    """One melee attack against whoever is near."""
+    if creature.character:
+        from combat.srd_class_triggers import strike
+        strike(session, creature, victim, 'Confusion')
+        return
+    from combat.combat_ai import _execute_attack, _get_enemy_attacks, _is_attack_melee
+    enemy = creature.resolve_enemy()
+    attacks = [a for a in _get_enemy_attacks(creature, enemy) if _is_attack_melee(a, creature.get_reach())]
+    if attacks:
+        _execute_attack(session, creature, victim, attacks[0])
+
+
+def _storm(session, area, caster):
+    """Storm of Vengeance: something else falls from the sky each turn."""
+    turn = session.current_round - area.spell['round'] + 1
+    under = [p for p in session.participants.filter(is_active=True, current_hp__gt=0)
+             if p.pk != caster.pk and not p.is_spell_object()]
+    name, dice, damage_type = {
+        2: ('Acid rain', '4d6', 'acid'), 3: ('Lightning', '10d6', 'lightning'), 4: ('Hail', '2d6', 'bludgeoning'),
+    }.get(turn, ('Freezing rain', '1d6', 'cold'))
+    if turn < 2:
+        return
+    if turn == 3:  # six bolts, at the caster's choice
+        under = [p for p in under if p.participant_type != caster.participant_type][:6]
+    amount = calculate_damage(dice)[0]
+    for creature in under:
+        share, text = 1, ''
+        if turn == 3:
+            saved, text = roll_save(creature, 'DEX', area.spell['dc'])
+            share, text = damage_share(creature, 'DEX', saved, True), f' {text} and'
+        hurt = _hurt(creature, int(amount * share), damage_type)
+        _log(session, caster, f'{name} from the Storm of Vengeance: {creature.get_name()}{text} {hurt}.',
+             target=creature, damage=creature.last_damage_dealt)
 
 
 def end_turn(session, creature):
@@ -643,6 +878,15 @@ def end_turn(session, creature):
         _save(creature)
         if not any('poisoned' in e['conditions'] for e in effects_on(creature)):
             creature.conditions.remove(*creature.conditions.filter(name__iexact='poisoned'))
+    if _uses(creature).pop('loses_turn', None):
+        _save(creature)
+    for other in session.participants.all():
+        for effect in list(effects_on(other)):
+            if (effect.get('caster_end') and effect['caster'] == creature.pk
+                    and session.current_round > effect['round']):
+                _take_off(other, effect)
+    for area in _areas(session).filter(caster=creature, spell__name='earthquake').select_related('caster'):
+        _strike_all(session, area)
     if creature.current_hp <= 0:
         return
     for effect in list(effects_on(creature)):
@@ -652,7 +896,7 @@ def end_turn(session, creature):
             text = _hurt(creature, calculate_damage(dice)[0], damage_type)
             _log(session, creature, f"{creature.get_name()} {text} from {effect['name']}.",
                  damage=creature.last_damage_dealt)
-        elif effect.get('save') and effect['spell'] != 'searing smite':
+        elif effect.get('save') == 'end' and effect['spell'] != 'searing smite':
             if not (effect.get('no_sight') and _sees_caster(session, creature, effect)):
                 _save_against(session, creature, effect)
         if creature.current_hp <= 0:
@@ -681,23 +925,138 @@ def _flaming_spheres(session, creature):
 # Using a spell again
 # ---------------------------------------------------------------------------
 
-def remember_cast(session, caster, spell_name, spell_level):
+def remember_cast(session, caster, spell_name, spell_level, target=None):
     """Call it when the caster starts concentrating on a spell."""
     _uses(caster)['concentration_cast'] = {
-        'spell': _clean(spell_name), 'level': spell_level, 'round': session.current_round}
+        'spell': _clean(spell_name), 'level': spell_level, 'round': session.current_round,
+        'target': target.pk if target else None}
     _save(caster)
 
 
 def repeatable_spell(caster):
-    """The spell that the caster can use again without a slot, as {'spell', 'level', 'round'}, or None."""
+    """
+    The spell that the caster can use again without a slot, or None. The dict has 'spell', 'level', 'round',
+    in 'cost' what it takes ('action', 'bonus' or 'free'), and in 'ready' whether that is possible this turn.
+    """
     cast = _uses(caster).get('concentration_cast')
     if cast and cast['spell'] in REPEATABLE and _still_concentrating(caster, cast['spell']):
-        return cast
+        now = caster.combat_session.current_round
+        # Evoking a Flame Blade is a Bonus Action, so it can already strike in the same turn
+        ready = (now > cast['round'] or cast['spell'] == 'flame blade') and cast.get('moved') != now
+        return {**cast, 'cost': REPEATABLE[cast['spell']], 'ready': ready}
     return None
 
 
 def is_repeat(session, caster, spell_name, spell_level):
     """Whether this cast repeats the spell that the caster concentrates on. A higher slot casts it anew."""
     cast = repeatable_spell(caster)
-    return bool(cast and cast['spell'] == _clean(spell_name) and session.current_round > cast['round']
-                and (spell_level or 0) <= (cast['level'] or 0))
+    if not cast or cast['spell'] != _clean(spell_name) or (spell_level or 0) > (cast['level'] or 0):
+        return False
+    return cast['ready'] or bool(cast.get('moved'))  # cant_cast refuses to move it twice
+
+
+def cant_cast(session, caster, target, spell_name, repeating, subtle=False):
+    """Why a lasting spell, or this one itself, makes the cast impossible. None if it doesn't."""
+    from spells.srd_spells import srd_spell
+    name = _clean(spell_name)
+    verbal = 'V' in ((srd_spell(name) or {}).get('components') or 'V')
+    if verbal and not repeating and not subtle and is_silenced(caster):
+        return f"{caster.get_name()} is in the area of Silence and can't cast a spell with a verbal component."
+    if name == 'heat metal' and target and target.participant_type == 'enemy' and (
+            target.get_creature_type() or '').lower() in _WITHOUT_METAL:
+        return f'{target.get_name()} wears and holds nothing made of metal.'
+    cast = repeatable_spell(caster)
+    if repeating and name == 'heat metal' and target and target.pk != cast.get('target'):
+        return 'Heat Metal only burns the creature whose metal is already hot.'
+    if repeating and cast['cost'] == 'free':
+        if cast.get('moved') == session.current_round:
+            return f"{caster.get_name()} has already moved {_rule(name)['name']} this turn."
+        _uses(caster)['concentration_cast']['moved'] = session.current_round
+        _save(caster)
+    return None
+
+
+# ---------------------------------------------------------------------------
+# What lasting spells do to attacks, saves and damage
+# ---------------------------------------------------------------------------
+
+def _areas_named(session, name):
+    return _areas(session).filter(spell__name=name).select_related('caster')
+
+
+def is_silenced(creature):
+    """Whether the creature is entirely inside the area of a Silence spell."""
+    return any(all(_covers(area, x, y) for x, y in creature.get_occupied_cells())
+               for area in _areas_named(creature.combat_session, 'silence'))
+
+
+def _in_holy_aura(creature):
+    return any(area.caster.participant_type == creature.participant_type and _is_in(area, creature)
+               for area in _areas_named(creature.combat_session, 'holy aura'))
+
+
+def save_helped(creature):
+    """Whether a lasting spell gives the creature advantage on its saves."""
+    return _in_holy_aura(creature)
+
+
+def save_hindered(creature, ability):
+    """Whether a lasting spell gives it disadvantage on this kind of save."""
+    ability = (ability or '').upper()
+    return any(
+        effect.get('choice') == ability or (effect['spell'] == 'ray of enfeeblement' and ability == 'STR')
+        for effect in effects_on(creature))
+
+
+def attack_hindered(attacker, target, is_melee):
+    """What gives the attacker disadvantage, as reasons. Uses up what only counts for one attack."""
+    reasons = []
+    if affected_by(attacker, 'heat metal'):
+        reasons.append('Burned by hot metal')
+    for effect in effects_on(attacker):
+        if effect.get('choice') == 'attacks' and effect['caster'] == target.pk:
+            reasons.append('Cursed by its target')
+        if effect['spell'] == 'ray of enfeeblement' and is_melee and (
+                attacker.get_ability_modifier('STR') >= attacker.get_ability_modifier('DEX')):
+            reasons.append('Enfeebled')
+    if _uses(attacker).pop('weakened_by', None):
+        _save(attacker)
+        reasons.append('Weakened by a ray')
+    if _in_holy_aura(target):
+        reasons.append('Target is in a Holy Aura')
+    return reasons
+
+
+def damage_lost(attacker):
+    """What Ray of Enfeeblement takes off a damage roll."""
+    return random.randint(1, 8) if affected_by(attacker, 'ray of enfeeblement') else 0
+
+
+def damage_added(attacker, target, critical):
+    """What the attacker's own lasting spells add to a hit, as (amount, type, name)."""
+    added = []
+    if any(e.get('choice') == 'damage' and e['caster'] == attacker.pk for e in effects_on(target)):
+        added.append((calculate_damage('1d8', 0, critical)[0], 'necrotic', 'Bestow Curse'))
+    if attacker.is_concentrating:
+        area = _areas_named(attacker.combat_session, 'conjure minor elementals').filter(caster=attacker).first()
+        if area and _is_in(area, target):
+            # The attacker chooses the type, so take the one that hurts most
+            damage_type = max(ELEMENTS, key=lambda one: target._resist_damage(20, one)[0])
+            dice = _dice('2d8', 1, area.spell['level'] - 4)
+            added.append((calculate_damage(dice, 0, critical)[0], damage_type, 'Minor Elementals'))
+    return added
+
+
+def holy_aura_blinds(session, attacker, target, is_melee):
+    """A Fiend or an Undead that hits someone in a Holy Aura can be blinded. Returns a note for the log."""
+    if not is_melee or not (attacker.is_fiend() or attacker.is_undead()):
+        return ''
+    for area in _areas_named(session, 'holy aura'):
+        if area.caster.participant_type == target.participant_type and _is_in(area, target):
+            saved, text = roll_save(attacker, 'CON', area.spell['dc'])
+            if not saved:
+                from combat.srd_class_features import give_condition
+                if give_condition(session, attacker, 'blinded', target.get_name(), last_round=session.current_round + 1):
+                    text += ' and is blinded'
+            return f'Holy Aura: {attacker.get_name()} {text}.'
+    return ''

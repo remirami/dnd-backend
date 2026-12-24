@@ -22,7 +22,7 @@ def dice(value):
     return mock.patch('combat.utils.random.randint', side_effect=lambda low, high: min(value, high))
 
 
-class LastingSpellTests(APITestCase):
+class LastingSpellCase(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user('player', password='x')
         self.client.force_authenticate(self.user)
@@ -82,6 +82,8 @@ class LastingSpellTests(APITestCase):
         self.stats.refresh_from_db()
         return (self.stats.expended_spell_slots or {}).get(str(level), 0)
 
+
+class LastingSpellTests(LastingSpellCase):
     def test_hold_person_ends_with_a_save_at_the_end_of_the_turn(self):
         self.cast('Hold Person')
         with saves(False):
@@ -317,7 +319,7 @@ class LastingSpellTests(APITestCase):
         official = {name.lower() for name in SPELLS} | {'blindness'}
         for table in (lasting_spells.EFFECTS, lasting_spells.AREAS):
             self.assertEqual(set(table) - official, set())
-        self.assertEqual(lasting_spells.REPEATABLE - official, set())
+        self.assertEqual(set(lasting_spells.REPEATABLE) - official, set())
         for name, effect in lasting_spells.EFFECTS.items():
             if effect.get('save') and name != 'blindness':
                 self.assertTrue(effect.get('ability') or lasting_spells._rule(name).get('save_type'), name)

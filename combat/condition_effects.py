@@ -430,6 +430,12 @@ def evaluate_attack_roll_conditions(attacker, target, is_melee=True):
         disadvantage = True
         reasons.append("Attacker sees its nightmares (Phantasmal Killer)")
 
+    from combat.lasting_spells import attack_hindered
+    hindered = attack_hindered(attacker, target, is_melee)
+    if hindered:
+        disadvantage = True
+        reasons += hindered
+
     # Target active buff: Blur (attacks against target have disadvantage)
     if hasattr(target, 'has_buff') and target.has_buff('blur'):
         disadvantage = True

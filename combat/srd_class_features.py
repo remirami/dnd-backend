@@ -120,9 +120,12 @@ def roll_save(target, ability, dc):
     from combat.condition_effects import is_auto_fail_save
     if is_auto_fail_save(target, ability):
         return False, f'automatically failed the {ability} save'
+    from combat.lasting_spells import save_hindered
     from combat.srd_class_triggers import rescue_save, save_advantage
+    hindered = takes_staggered(target) or save_hindered(target, ability)
+    helped = save_advantage(target, ability)
     roll, _ = roll_d20(
-        advantage=save_advantage(target, ability), disadvantage=takes_staggered(target), lucky=target.has_lucky_trait())
+        advantage=helped and not hindered, disadvantage=hindered and not helped, lucky=target.has_lucky_trait())
     other = target.get_aura_of_protection_bonus() + target.get_magic_item_bonuses().get('to_saves', 0)
     other += random.randint(1, 4) if target.has_buff('bless') else 0
     other -= random.randint(1, 4) if target.has_buff('bane') else 0

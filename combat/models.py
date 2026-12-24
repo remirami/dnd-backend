@@ -420,6 +420,10 @@ class EnvironmentalEffect(models.Model):
         ('fire_cloud', 'Incendiary Cloud'),
         ('insects', 'Insect Plague'),
         ('spirits', 'Spirits'),
+        ('blades', 'Blade Barrier'),
+        ('celestial', 'Celestial Light'),
+        ('silence', 'Silence'),
+        ('storm', 'Storm of Vengeance'),
     ]
     
     combat_session = models.ForeignKey('CombatSession', on_delete=models.CASCADE, related_name='environmental_effects')
@@ -1757,7 +1761,8 @@ class CombatParticipant(models.Model):
         Returns:
             bool: True if spell can be cast, False otherwise
         """
-        if self.has_buff('Befuddlement'):
+        from combat.lasting_spells import is_silenced
+        if self.has_buff('Befuddlement') or is_silenced(self):
             return False
         enemy = self.resolve_enemy()
         if not enemy:
@@ -2129,6 +2134,13 @@ class CombatParticipant(models.Model):
                     'actual_damage': actual_damage,
                 }
         
+        if dtype_name == 'thunder':
+            from combat.lasting_spells import is_silenced
+            if is_silenced(self):
+                return 0, {
+                    'type': 'immunity', 'source': 'Silence', 'damage_type': dtype_name,
+                    'original_damage': amount, 'actual_damage': 0}
+
         from combat.srd_class_features import resists
         feature = resists(self, dtype_name) if not was_resisted else None
         if feature:

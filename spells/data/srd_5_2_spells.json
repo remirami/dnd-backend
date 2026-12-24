@@ -375,7 +375,8 @@
   "mechanics": {
    "damage": "4d12",
    "damage_type": "force",
-   "attack": "melee"
+   "attack": "melee",
+   "damage_adds_modifier": true
   }
  },
  {
@@ -619,7 +620,45 @@
    "wizard"
   ],
   "mechanics": {
-   "save_type": "WIS"
+   "save_type": "WIS",
+   "choices": [
+    {
+     "value": "damage",
+     "label": "Takes an extra 1d8 when you hit it"
+    },
+    {
+     "value": "attacks",
+     "label": "Disadvantage on attacks against you"
+    },
+    {
+     "value": "turns",
+     "label": "May lose its turns (Wisdom save each turn)"
+    },
+    {
+     "value": "STR",
+     "label": "Disadvantage on Strength saves"
+    },
+    {
+     "value": "DEX",
+     "label": "Disadvantage on Dexterity saves"
+    },
+    {
+     "value": "CON",
+     "label": "Disadvantage on Constitution saves"
+    },
+    {
+     "value": "INT",
+     "label": "Disadvantage on Intelligence saves"
+    },
+    {
+     "value": "WIS",
+     "label": "Disadvantage on Wisdom saves"
+    },
+    {
+     "value": "CHA",
+     "label": "Disadvantage on Charisma saves"
+    }
+   ]
   }
  },
  {
@@ -667,7 +706,11 @@
    "damage": "6d10",
    "damage_type": "force",
    "save_type": "DEX",
-   "half_on_save": true
+   "half_on_save": true,
+   "area": {
+    "shape": "sphere",
+    "size": 10
+   }
   }
  },
  {
@@ -1312,7 +1355,16 @@
    "druid",
    "ranger"
   ],
-  "mechanics": {}
+  "mechanics": {
+   "damage": "3d10",
+   "damage_type": "slashing",
+   "upcast_dice": 1,
+   "save_type": "DEX",
+   "area": {
+    "shape": "sphere",
+    "size": 10
+   }
+  }
  },
  {
   "name": "Conjure Celestial",
@@ -1335,7 +1387,12 @@
    "area": {
     "shape": "cylinder",
     "size": 10
-   }
+   },
+   "damage": "6d12",
+   "damage_type": "radiant",
+   "upcast_dice": 1,
+   "save_type": "DEX",
+   "half_on_save": true
   }
  },
  {
@@ -1356,7 +1413,23 @@
    "druid",
    "wizard"
   ],
-  "mechanics": {}
+  "mechanics": {
+   "damage": "8d8",
+   "damage_type": "fire",
+   "damage_types": [
+    "fire",
+    "cold",
+    "lightning",
+    "thunder"
+   ],
+   "upcast_dice": 1,
+   "save_type": "DEX",
+   "condition": "restrained",
+   "area": {
+    "shape": "sphere",
+    "size": 10
+   }
+  }
  },
  {
   "name": "Conjure Fey",
@@ -1375,7 +1448,15 @@
   "classes": [
    "druid"
   ],
-  "mechanics": {}
+  "mechanics": {
+   "damage": "3d12",
+   "damage_type": "psychic",
+   "upcast_dice": 1,
+   "attack": "melee",
+   "condition": "frightened",
+   "damage_adds_modifier": true,
+   "target_range": "60 feet"
+  }
  },
  {
   "name": "Conjure Minor Elementals",
@@ -2932,7 +3013,14 @@
    "druid",
    "sorcerer"
   ],
-  "mechanics": {}
+  "mechanics": {
+   "damage": "3d6",
+   "damage_type": "fire",
+   "upcast_dice": 1,
+   "attack": "melee",
+   "damage_adds_modifier": true,
+   "target_range": "Touch"
+  }
  },
  {
   "name": "Flame Strike",
@@ -3488,7 +3576,14 @@
   "classes": [
    "cleric"
   ],
-  "mechanics": {}
+  "mechanics": {
+   "save_type": "DEX",
+   "half_on_save": true,
+   "area": {
+    "shape": "sphere",
+    "size": 10
+   }
+  }
  },
  {
   "name": "Guards and Wards",
@@ -3743,7 +3838,12 @@
    "bard",
    "druid"
   ],
-  "mechanics": {}
+  "mechanics": {
+   "damage": "2d8",
+   "damage_type": "fire",
+   "upcast_dice": 1,
+   "target_range": "60 feet"
+  }
  },
  {
   "name": "Hellish Rebuke",
@@ -7623,7 +7723,11 @@
    "damage_type": "piercing",
    "upcast_dice": 1,
    "save_type": "DEX",
-   "half_on_save": true
+   "half_on_save": true,
+   "area": {
+    "shape": "sphere",
+    "size": 10
+   }
   }
  },
  {

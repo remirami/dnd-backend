@@ -10,6 +10,7 @@ from rest_framework.test import APITestCase
 
 from bestiary.models import Condition, Enemy
 from characters.models import Character, CharacterClass, CharacterRace, CharacterSpell, CharacterStats
+from combat.lasting_spells import NOTHING_WHEN_CAST
 from combat.models import CombatAction, CombatParticipant, CombatSession, ParticipantPosition
 from spells.models import Spell
 from spells.srd_spells import load_srd_spells, update_srd_spells
@@ -297,6 +298,7 @@ class SpellCombatTests(APITestCase):
                 # A long log and spell list make every cast slower
                 CombatAction.objects.exclude(pk=hit.pk).delete()
                 CharacterSpell.objects.all().delete()
+                self.session.environmental_effects.all().delete()
                 cache.clear()  # the API's rate limit
                 self.session.participants.exclude(pk__in=[self.caster.pk, self.target.pk, self.bystander.pk]).delete()
                 for participant in (self.caster, self.target):
@@ -317,7 +319,9 @@ class SpellCombatTests(APITestCase):
                     response = self.cast(spell['name'], targets=[on])
                 self.assertEqual(response.status_code, 200, response.data)
                 dice = re.match(r'(\d+)d', mechanics.get('damage', ''))
-                summons = spell['name'] == 'Spiritual Weapon'
-                if dice and not summons:
+                # These harm on later turns, or by themselves where they appear
+                later = spell['name'] in ('Spiritual Weapon', 'Flame Blade') or (
+                    spell['name'].lower() in NOTHING_WHEN_CAST)
+                if dice and not later:
                     self.assertGreaterEqual(response.data['damage'], int(dice[1]) // 2)
                 CombatParticipant.objects.filter(pk=self.target.pk).update(participant_type='enemy')
