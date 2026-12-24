@@ -142,6 +142,9 @@ class MonsterActionTests(MonsterFightCase):
         self.assertEqual(self.conditions(), ['prone'])
 
     def test_legendary_attack_and_save(self):
+        # Enough hit points to stay up whatever the dice show
+        self.hero.current_hp = self.hero.max_hp = 5000
+        self.hero.save()
         dragon = self.monster('Adult Red Dragon', legendary_actions_max=3, legendary_actions_remaining=3)
         self.assertEqual(execute_ai_legendary_action(self.session, dragon)['action_name'], 'Pounce')
         bronze = self.monster('Ancient Bronze Dragon', legendary_actions_max=3, legendary_actions_remaining=3)
