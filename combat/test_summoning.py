@@ -129,7 +129,7 @@ class SummoningEngineTests(TestCase):
         self.assertTrue(is_summoning_spell('Flaming Sphere'))
         self.assertTrue(is_summoning_spell('animate dead'))
         self.assertTrue(is_summoning_spell('Find Familiar'))
-        self.assertTrue(is_summoning_spell('Conjure Elemental'))
+        self.assertFalse(is_summoning_spell('Conjure Elemental'))  # an area in SRD 5.2.1
         self.assertFalse(is_summoning_spell('Fireball'))
         self.assertFalse(is_summoning_spell('Cure Wounds'))
 

@@ -1203,14 +1203,19 @@ class CombatActionMixin:
                     extra_info.append(f"Favored Enemy ({f_type_str})")
 
             riders = class_features.extra_hit_damage(attacker, target, critical, is_melee, use_ability)
+            riders += lasting_spells.damage_added(attacker, target, critical)
+            enfeebled = min(lasting_spells.damage_lost(attacker), max(0, damage_amount - sum(
+                amount for amount, _ in typed_damage + extra_damage)))
+            if enfeebled:
+                riders.append((-enfeebled, None, 'Ray of Enfeeblement'))
             if brutal_strikes:
                 riders.append((class_features.brutal_strike_damage(attacker, critical), None, 'Brutal Strike'))
             for rider_amount, rider_type, rider_name in riders:
                 damage_amount += rider_amount
                 if rider_type:
                     extra_damage.append((rider_amount, rider_type))
-                damage_breakdown += f" | ⚔️ {rider_name} (+{rider_amount}{' ' + rider_type if rider_type else ''})"
-                feature_notes.append(f"{rider_name} (+{rider_amount})")
+                damage_breakdown += f" | ⚔️ {rider_name} ({rider_amount:+d}{' ' + rider_type if rider_type else ''})"
+                feature_notes.append(f"{rider_name} ({rider_amount:+d})")
 
             if extra_damage:
                 # Each type is resisted on its own
@@ -1554,11 +1559,12 @@ class CombatActionMixin:
         if is_srd_spell:
             is_bonus_action = rule_def['is_bonus_action'] or metamagic == 'quickened'
             casting_time = ''
-            requires_concentration = rule_def['requires_concentration']
+            requires_concentration = lasting_spells.needs_concentration(clean_spell_name, spell_level)
         repeating = lasting_spells.is_repeat(session, caster, clean_spell_name, spell_level)
         if repeating:  # such as Call Lightning on later turns: no new slot
             spell_level = lasting_spells.repeatable_spell(caster)['level']
-            is_bonus_action = clean_spell_name == 'arcane sword'
+            is_bonus_action = lasting_spells.repeatable_spell(caster)['cost'] == 'bonus'
+        free_action = repeating and lasting_spells.repeatable_spell(caster)['cost'] == 'free'
         if caster.has_buff('Befuddlement'):
             return Response(
                 {"error": f"{caster.get_name()}'s mind is broken by Befuddlement and can't cast spells."},
@@ -1575,7 +1581,9 @@ class CombatActionMixin:
         ):
             is_bonus_action = True
 
-        if is_bonus_action:
+        if free_action:
+            pass
+        elif is_bonus_action:
             if caster.bonus_action_used:
                 return Response(
                     {"error": f"{caster.get_name()} has already used their bonus action this turn"},
@@ -1674,6 +1682,12 @@ class CombatActionMixin:
                 targets = [caster]
 
         primary_target = targets[0] if targets else None
+
+        if is_srd_spell:
+            problem = lasting_spells.cant_cast(
+                session, caster, primary_target, clean_spell_name, repeating, subtle=metamagic == 'subtle')
+            if problem:
+                return Response({"error": problem}, status=status.HTTP_400_BAD_REQUEST)
 
         # Deduct Metamagic sorcery points once casting is validated
         if metamagic and metamagic_cost > 0:
@@ -2006,7 +2020,7 @@ class CombatActionMixin:
             caster.is_concentrating = True
             caster.concentration_spell = spell_name
             caster.save(update_fields=['is_concentrating', 'concentration_spell'])
-            lasting_spells.remember_cast(session, caster, spell_name, spell_level)
+            lasting_spells.remember_cast(session, caster, spell_name, spell_level, primary_target)
             for t in targets:  # the end of the earlier spell may have changed them
                 if t is not caster:
                     t.refresh_from_db()
@@ -2345,9 +2359,10 @@ class CombatActionMixin:
             damage_string = srd_cast['damage_string']
             spell_damage_type = srd_cast['damage_type']
             damage2, hit_damage = srd_cast['damage2'], srd_cast['hit_damage']
-            waits_in_area = clean_spell_name in lasting_spells.NOTHING_WHEN_CAST
+            waits_in_area = clean_spell_name in lasting_spells.NOTHING_WHEN_CAST or (
+                clean_spell_name == 'flame blade' and not repeating)
             if waits_in_area:
-                save_type = ''
+                save_type = damage_string = ''
             if rule_def.get('burst') and primary_target:
                 targets = targets + caught_in_burst(session, primary_target, rule_def['burst_radius'], targets)
         elif not damage_string:
@@ -2392,7 +2407,7 @@ class CombatActionMixin:
             save_dc = caster.get_spell_save_dc() or 13
 
         # Spells such as Fire Bolt need an attack roll, and some make several attacks
-        spell_attack = attack_kind(caster, rule_def, clean_spell_name) if targets and not is_healing else None
+        spell_attack = attack_kind(caster, rule_def, clean_spell_name) if targets and not is_healing and not waits_in_area else None
         shard = hit_damage if spell_attack else None  # Ice Knife: the attack is for the shard, not the burst
         attack_formula = shard[0] if shard else damage_string
         attack_count = 1
@@ -2419,6 +2434,9 @@ class CombatActionMixin:
             else:
                 base_damage, _ = calculate_damage(base_formula, 0, False)
             base_damage = spell_features.roll(base_formula, base_damage)
+            if rule_def.get('damage_adds_modifier'):
+                from combat.srd_casting import spellcasting_modifier
+                base_damage += spellcasting_modifier(caster)
 
         # Caster-side damage bonuses, noted in every target's combat log line
         caster_rider_str = ""
@@ -2593,7 +2611,9 @@ class CombatActionMixin:
                     t_save_success = False
                 else:
                     target_save_adv = save_advantage(t, save_type.upper(), caster)
-                    target_save_disadv = class_features.takes_staggered(t) or metamagic == 'heightened'
+                    target_save_disadv = (
+                        class_features.takes_staggered(t) or metamagic == 'heightened'
+                        or lasting_spells.save_hindered(t, save_type))
                     if metamagic == 'heightened':
                         rider_str += " [Heightened Spell: Disadvantage on Save]"
                     if save_type.upper() in ['INT', 'WIS', 'CHA'] and getattr(t, 'has_gnome_cunning', lambda: False)():
@@ -2789,7 +2809,14 @@ class CombatActionMixin:
 
             if took_effect and is_srd_spell:
                 lasting_spells.add_effect(
-                    session, caster, t, spell_name, spell_level, save_dc or caster.get_spell_save_dc() or 13, t_cond)
+                    session, caster, t, spell_name, spell_level, save_dc or caster.get_spell_save_dc() or 13, t_cond,
+                    choice=request.data.get('spell_choice'))
+            elif clean_spell_name == 'ray of enfeeblement' and t_save_success:
+                t.feature_uses = {**(t.feature_uses or {}), 'weakened_by': caster.pk}
+                t.save(update_fields=['feature_uses'])
+            if clean_spell_name == 'earthquake' and took_effect and t.is_concentrating:
+                lasting_spells.lose_concentration(t)
+                concentration_broken = True
 
             # Auto-apply buffs from buff spells (Protection from Evil and Good, Shield of Faith, Bless, Mage Armor, Haste, etc.)
             from combat.spell_rules import is_buff_spell, apply_buff_to_target
@@ -2935,7 +2962,8 @@ class CombatActionMixin:
         else:
             lasting_spells.start_area(
                 session, caster, spell_name, spell_level, save_dc or caster.get_spell_save_dc() or 13,
-                effect_origin_x, effect_origin_y, targets=[] if waits_in_area else targets)
+                effect_origin_x, effect_origin_y, targets=[] if waits_in_area else targets,
+                damage_type=spell_damage_type)
 
         # 5e Summoning & Persistent Minion / Token Spells
         from combat.summoning import is_summoning_spell, spawn_summon
@@ -2969,7 +2997,9 @@ class CombatActionMixin:
                 )
 
         # Mark action economy resource as consumed
-        if is_bonus_action:
+        if free_action:
+            pass
+        elif is_bonus_action:
             caster.bonus_action_used = True
             caster.save(update_fields=['bonus_action_used'])
         else:
@@ -3100,6 +3130,7 @@ class CombatActionMixin:
         # Gnome Cunning: Advantage on mental saves vs magic
         from combat.srd_class_triggers import rescue_save, save_advantage
         save_adv = advantage or save_advantage(participant, save_type.upper())
+        disadvantage = disadvantage or lasting_spells.save_hindered(participant, save_type)
         if save_type.upper() in ['INT', 'WIS', 'CHA'] and getattr(participant, 'has_gnome_cunning', lambda: False)():
             save_adv = True
         

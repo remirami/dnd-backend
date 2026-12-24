@@ -121,7 +121,10 @@ def speed_bonus(participant):
 # ---------------------------------------------------------------------------
 
 def save_advantage(target, ability, source=None):
-    """Whether a class feature gives advantage on this save. `source` is the creature that forces it."""
+    """Whether a class feature or a Holy Aura gives advantage on this save. `source` is the creature that forces it."""
+    from combat.lasting_spells import save_helped
+    if save_helped(target):
+        return True
     if not target.character or not target.uses_srd_5_2():
         return False
     if ability == 'DEX' and has(target, 'Danger Sense') and not target.is_incapacitated():

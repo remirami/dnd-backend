@@ -226,9 +226,10 @@ def roll_spell_attack(session, caster, target, kind, spell_name):
 
 
 def curse_damage(caster, target, critical):
-    """Hex and Hunter's Mark add damage to every attack roll that hits the marked creature."""
+    """What Hex, Hunter's Mark and spells such as Bestow Curse add to every attack roll that hits."""
     from combat.views.combat_action_views import _is_quarry
-    parts = []
+    from combat.lasting_spells import damage_added
+    parts = damage_added(caster, target, critical)
     for spell, damage_type in (('hex', 'necrotic'), ("hunter's mark", 'force')):
         if caster.has_buff(spell) and _is_quarry(caster, target, spell):
             # Foe Slayer (Ranger level 20)
