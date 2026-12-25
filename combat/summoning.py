@@ -82,6 +82,23 @@ SUMMONABLE_SPELLS = {
             },
         },
     },
+    'giant insect': {
+        'spell_type': 'minion',
+        'name': 'Giant Insect',
+        'range': 60,
+        'duration_rounds': 100,
+        'requires_concentration': True,
+        'default_creature': 'spider',
+        'is_bonus_action_command': False,  # it obeys without costing an action
+        'choices': {
+            kind: {
+                'name': f'Giant {kind.title()}', 'hp': 30, 'ac': 11, 'speed': 40, 'can_fly': kind == 'wasp',
+                'creature_type': 'beast',
+                'attacks': [
+                    {'name': 'Poison Jab', 'bonus': 6, 'damage': '1d6+3', 'damage_type': 'piercing', 'range': 10}],
+            } for kind in ('spider', 'centipede', 'wasp')
+        },
+    },
     'find familiar': {
         'spell_type': 'minion',
         'name': 'Find Familiar',
@@ -197,6 +214,12 @@ def spawn_summon(session, caster, spell_name: str, position_x=None, position_y=N
     base_level = 2 if clean_name in ('spiritual weapon', 'flaming sphere') else (3 if clean_name == 'animate dead' else (5 if 'elemental' in clean_name else 1))
     cast_lvl = int(spell_level) if spell_level else base_level
     upcast_levels = max(0, cast_lvl - base_level)
+
+    if clean_name == 'giant insect':  # its stat block grows with the slot
+        cast_lvl = int(spell_level or 4)
+        upcast_levels = cast_lvl - 4
+        hp, ac = 30 + 10 * upcast_levels, 11 + cast_lvl
+        attacks = [{**attacks[0], 'damage': f'1d6+{3 + cast_lvl}'}]
 
     # Upcasting damage calculations
     damage_formula = spell_def.get('damage_formula', '1d8')

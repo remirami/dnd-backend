@@ -320,7 +320,7 @@ class SpellCombatTests(APITestCase):
                 self.assertEqual(response.status_code, 200, response.data)
                 dice = re.match(r'(\d+)d', mechanics.get('damage', ''))
                 # These harm on later turns, or by themselves where they appear
-                later = spell['name'] in ('Spiritual Weapon', 'Flame Blade') or (
+                later = spell['name'] in ('Spiritual Weapon', 'Flame Blade', "Dragon's Breath") or (
                     spell['name'].lower() in NOTHING_WHEN_CAST)
                 if dice and not later:
                     self.assertGreaterEqual(response.data['damage'], int(dice[1]) // 2)

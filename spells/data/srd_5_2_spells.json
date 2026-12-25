@@ -333,7 +333,26 @@
    "sorcerer",
    "wizard"
   ],
-  "mechanics": {}
+  "mechanics": {
+   "damage": "5d8",
+   "damage_type": "force",
+   "upcast_dice": 2,
+   "attack": "melee",
+   "choices": [
+    {
+     "value": "fist",
+     "label": "Clenched Fist: strikes for 5d8 force"
+    },
+    {
+     "value": "push",
+     "label": "Forceful Hand: pushes the target away (Strength save)"
+    },
+    {
+     "value": "grasp",
+     "label": "Grasping Hand: grapples the target (Dexterity save)"
+    }
+   ]
+  }
  },
  {
   "name": "Arcane Lock",
@@ -2352,7 +2371,20 @@
    "area": {
     "shape": "cone",
     "size": 15
-   }
+   },
+   "target_range": "Self (15-foot cone)",
+   "damage": "3d6",
+   "upcast_dice": 1,
+   "save_type": "DEX",
+   "half_on_save": true,
+   "damage_types": [
+    "fire",
+    "acid",
+    "cold",
+    "lightning",
+    "poison"
+   ],
+   "damage_type": "fire"
   }
  },
  {
@@ -4461,7 +4493,9 @@
    "sorcerer",
    "wizard"
   ],
-  "mechanics": {}
+  "mechanics": {
+   "save_type": "CON"
+  }
  },
  {
   "name": "Light",

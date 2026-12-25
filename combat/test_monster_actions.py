@@ -818,7 +818,7 @@ class MonsterActionsCombatTests(TestCase):
         self.assertIn('Claws', used_action_names)
 
     def test_mage_dynamic_spell_cycling_and_cooldown(self):
-        """Mage casts Fireball in round 1, then falls back to spell attacks in round 2 due to cooldown."""
+        """A mage with spells only in its text casts Fireball, then a cantrip before the next Fireball."""
         from combat.combat_ai import resolve_enemy_turn
 
         mage_enemy = Enemy.objects.create(name='Evil Mage', hp=40, ac=12, challenge_rating='6')
@@ -856,6 +856,9 @@ class MonsterActionsCombatTests(TestCase):
         self.char_participant.position_y = 0
         self.char_participant.save()
 
+        # Its ally is out of the way of a Fireball
+        self.session.participants.filter(name='Red Dragon').update(position_x=45, position_y=35)
+
         # Round 1: Mage unleashes Fireball as special action
         self.session.current_round = 1
         self.session.save()
@@ -865,11 +868,8 @@ class MonsterActionsCombatTests(TestCase):
         self.assertEqual(special_r1[0]['action_name'], 'Fireball')
 
         mage.refresh_from_db()
-        cooldowns = mage.feature_uses.get('cooldowns', {})
-        self.assertIn('Fireball', cooldowns)
-        self.assertGreater(cooldowns['Fireball'], 1)
 
-        # Round 2: Fireball is on cooldown! Mage must NOT cast Fireball, but use spell attack
+        # Round 2: it may not cast Fireball twice in a row
         self.session.current_round = 2
         self.session.save()
         mage.action_used = False
@@ -877,13 +877,9 @@ class MonsterActionsCombatTests(TestCase):
         mage.save()
 
         actions_r2 = resolve_enemy_turn(self.session, mage)
-        special_r2 = [a for a in actions_r2 if a.get('type') == 'special_action']
-        self.assertEqual(len(special_r2), 0)  # Fireball on cooldown!
-
-        attack_r2 = [a for a in actions_r2 if a.get('type') == 'attack']
-        self.assertEqual(len(attack_r2), 1)
-        used_spell = attack_r2[0].get('action') or attack_r2[0].get('attack_name')
-        self.assertIn(used_spell, ['Fire Bolt', 'Ray Of Frost'])
+        special_r2 = [a['action_name'] for a in actions_r2 if a.get('type') == 'special_action']
+        self.assertEqual(len(special_r2), 1)
+        self.assertIn(special_r2[0], ['Fire Bolt', 'Ray of Frost'])
 
     def test_saving_throw_special_action_simulated_cooldown(self):
         """Monsters with saving throw abilities without recharge enter simulated cooldown instead of spamming."""

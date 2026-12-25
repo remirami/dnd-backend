@@ -9,9 +9,10 @@ Resolves an enemy's turn by:
 """
 import random
 import re
-from django.db import models
 
+from combat import monster_spells
 from combat.utils import roll_d20
+
 
 def _attempt_ai_escape_grapple(session, participant, grappler):
     """
@@ -98,7 +99,9 @@ def resolve_enemy_turn(session, participant):
         participant.save(update_fields=['action_used', 'attacks_remaining'])
         return actions
     
-    lost_turn = (participant.feature_uses or {}).get('loses_turn')  # such as in a Stinking Cloud
+    from combat import lasting_spells
+    from combat.lasting_spells import away, stays_out
+    lost_turn = stays_out(participant) or (participant.feature_uses or {}).get('loses_turn')  # such as in a Stinking Cloud
     if lost_turn:
         return [{'type': 'skip', 'message': f"{participant.get_name()} {lost_turn}."}]
 
@@ -111,6 +114,8 @@ def resolve_enemy_turn(session, participant):
         ).order_by('current_hp')  # Lowest HP first
     )
     
+    targets = [t for t in targets if not away(t)]
+
     # If no player character targets exist (e.g. practice mode / enemy vs enemy), target opposing participants
     if not targets:
         targets = list(
@@ -119,6 +124,7 @@ def resolve_enemy_turn(session, participant):
                 current_hp__gt=0,
             ).exclude(id=participant.id).order_by('current_hp')
         )
+        targets = [t for t in targets if not away(t)]
     
     if not targets:
         actions.append({
@@ -128,6 +134,12 @@ def resolve_enemy_turn(session, participant):
         return actions
 
     enemy = _resolve_enemy(participant)
+
+    # A charmed creature can't attack the one who charmed it
+    charmers = lasting_spells.charmers_of(participant)
+    targets = [t for t in targets if t.pk not in charmers]
+    if not targets:
+        return [{'type': 'skip', 'message': f"{participant.get_name()} is charmed and won't attack."}]
 
     # 5e Grapple Check: If participant is grappled, handle escape or constrained combat
     if participant.grappled_by or participant.grappled_by_id:
@@ -160,6 +172,14 @@ def resolve_enemy_turn(session, participant):
                     if move_res:
                         actions.append(move_res)
                 return actions
+
+    # A bonus action spell, such as Misty Step or Healing Word, comes first
+    enemy_attacks = _get_enemy_attacks(participant, enemy)
+    power = _attack_power(participant, enemy, enemy_attacks, targets)
+    actions += monster_spells.bonus_spell(session, participant, targets, power)
+    targets = [t for t in targets if t.current_hp > 0 and t.is_active]
+    if not targets:
+        return actions
 
     # 1. Check for charged special action (e.g. Breath Weapon, AoE, or big spell)
     special_action = _get_ready_special_action(participant, enemy, session=session)
@@ -199,11 +219,42 @@ def resolve_enemy_turn(session, participant):
         actions.append(result)
         return actions
 
+    # A spell, if it's worth more than the attacks. Some monsters cast it in place of one attack only
+    spells = [
+        (monster_spells.plan_spell(session, participant, targets, 'action', power), power, False),
+    ]
+    swaps = monster_spells.replaces_an_attack(enemy)
+    attack_count, _ = _check_multiattack(participant, enemy, enemy_attacks)
+    if swaps and attack_count > 1:
+        spells.append((
+            monster_spells.plan_spell(session, participant, targets, 'action', power / attack_count, only=swaps),
+            power / attack_count, True))
+    swapped = False
+    for plan, instead_of, swap in spells:
+        if not plan or plan.value <= instead_of:
+            continue
+        done = monster_spells.cast_action(session, participant, targets, plan)
+        actions += done
+        targets = [t for t in targets if t.current_hp > 0 and t.is_active]
+        if not done:
+            continue
+        if swap and targets:
+            participant.action_used, participant.attacks_remaining = False, 1
+            participant.save(update_fields=['action_used', 'attacks_remaining'])
+            swapped = True
+        elif targets and participant.current_hp > 0:
+            keeps_away = _determine_archetype(participant, enemy) in ('sniper', 'caster')
+            move = _execute_ai_movement(
+                session, participant, targets[0], preferred_mode='ranged' if keeps_away else 'melee')
+            actions += [move] if move else []
+        if not swapped or not targets:
+            return actions
+        break
+
     # 2. Determine tactical archetype & preferred combat mode
     archetype = _determine_archetype(participant, enemy)
 
     # 3. Get enemy attacks / actions
-    enemy_attacks = _get_enemy_attacks(participant, enemy)
     if not enemy_attacks:
         actions.append({
             'type': 'skip',
@@ -223,6 +274,11 @@ def resolve_enemy_turn(session, participant):
 
     # 4. Multiattack evaluation
     attack_count, attack_sequence = _check_multiattack(participant, enemy, enemy_attacks=enemy_attacks)
+    if swapped:  # one attack was replaced with a spell
+        attack_count -= 1
+        if attack_sequence:
+            first, *rest = attack_sequence
+            attack_sequence = [{**first, 'count': first.get('count', 1) - 1}, *rest]
 
     # 5. Grid-aware target selection
     target = _select_target(targets, attacker=participant, enemy=enemy, preferred_mode=preferred_mode)
@@ -294,13 +350,6 @@ def resolve_enemy_turn(session, participant):
                     if follow_move:
                         actions.append(follow_move)
 
-                # A spell cast earlier this turn may have used up its last daily use
-                enemy_attacks = _without_spent_spells(participant, enemy_attacks)
-                if not _without_spent_spells(participant, [matched_atk]):
-                    matched_atk = _select_attack_for_distance(enemy_attacks, participant, current_target, preferred_mode=preferred_mode, default_reach=reach)
-                    if not matched_atk:
-                        break
-
                 in_range, _, _, _ = _check_action_range(participant, current_target, matched_atk.get('action_obj'), default_reach=reach)
                 pack_adv = _check_pack_tactics(session, participant, current_target)
                 if in_range:
@@ -346,10 +395,6 @@ def resolve_enemy_turn(session, participant):
                 follow_move = _execute_ai_movement(session, participant, current_target, attack=intended_attack, preferred_mode=preferred_mode)
                 if follow_move:
                     actions.append(follow_move)
-
-            # A spell cast earlier this turn may have used up its last daily use
-            candidate_pool = _without_spent_spells(participant, candidate_pool)
-            enemy_attacks = _without_spent_spells(participant, enemy_attacks)
 
             # Cycle across distinct available attacks / spells in candidate pool if possible
             if candidate_pool:
@@ -417,6 +462,22 @@ def resolve_enemy_turn(session, participant):
     return actions
 
 
+def _attack_power(participant, enemy, attacks, targets):
+    """The damage to expect from the monster's attacks this turn. 0 if it can't get at anyone."""
+    count, _ = _check_multiattack(participant, enemy, attacks)
+    if participant.position_x or participant.position_y or any(t.position_x or t.position_y for t in targets):
+        nearest = min(participant.get_distance_to(t) for t in targets) - participant.movement_remaining
+    else:
+        nearest = 0
+    best = 0
+    for attack in attacks:
+        reach = [int(feet) for feet in re.findall(
+            r'\d+', getattr(attack.get('action_obj'), 'reach_or_range', '') or '')]
+        if max(reach, default=participant.get_reach()) >= nearest:
+            best = max(best, monster_spells.mean(attack['damage']))
+    return 0.65 * count * best
+
+
 def _check_pack_tactics(session, attacker, target):
     """
     Check 5e Pack Tactics trait:
@@ -454,163 +515,6 @@ def _resolve_enemy(participant):
     return participant.resolve_enemy()
 
 
-class DummyConditions:
-    def exists(self):
-        return False
-    def all(self):
-        return []
-
-class DummyDamageRolls:
-    def __init__(self, rolls=None):
-        self._rolls = rolls or []
-    def exists(self):
-        return bool(self._rolls)
-    def all(self):
-        return self._rolls
-    def first(self):
-        return self._rolls[0] if self._rolls else None
-
-class ParsedSpellAction:
-    def __init__(self, name, attack_type, attack_bonus=None, damage_formula='1d10 fire',
-                 reach_or_range='120 ft.', saving_throw_dc=None, saving_throw_ability=None,
-                 half_damage_on_save=True, damage_type='fire', is_special=False, cooldown_rounds=0):
-        self.name = name
-        self.attack_type = attack_type
-        self.attack_bonus = attack_bonus
-        self.reach_or_range = reach_or_range
-        self.saving_throw_dc = saving_throw_dc
-        self.saving_throw_ability = saving_throw_ability
-        self.half_damage_on_save = half_damage_on_save
-        self.damage_type_name = damage_type
-        self.damage_dice = damage_formula
-        self.has_recharge = False
-        self.is_special = is_special
-        self.cooldown_rounds = cooldown_rounds
-        self.conditions_inflicted = DummyConditions()
-        self.damage_rolls = DummyDamageRolls([])
-
-    def __str__(self):
-        return f"ParsedSpellAction({self.name})"
-
-
-# Canonical 5e SRD offensive spells recognized for spellcaster monsters
-SPELL_DATA = {
-    # Cantrips (at will, cooldown=0)
-    'fire bolt': {'type': 'ranged_spell', 'damage': '2d10 fire', 'range': 'range 120 ft.', 'is_aoe': False, 'cooldown': 0, 'damage_type': 'fire'},
-    'ray of frost': {'type': 'ranged_spell', 'damage': '2d8 cold', 'range': 'range 60 ft.', 'is_aoe': False, 'cooldown': 0, 'damage_type': 'cold'},
-    'shocking grasp': {'type': 'melee_spell', 'damage': '2d8 lightning', 'range': 'reach 5 ft.', 'is_aoe': False, 'cooldown': 0, 'damage_type': 'lightning'},
-    'chill touch': {'type': 'ranged_spell', 'damage': '2d8 necrotic', 'range': 'range 120 ft.', 'is_aoe': False, 'cooldown': 0, 'damage_type': 'necrotic'},
-    'eldritch blast': {'type': 'ranged_spell', 'damage': '2d10 force', 'range': 'range 120 ft.', 'is_aoe': False, 'cooldown': 0, 'damage_type': 'force'},
-    'sacred flame': {'type': 'ranged_spell', 'damage': '2d8 radiant', 'range': 'range 60 ft.', 'is_aoe': False, 'cooldown': 0, 'save_ability': 'DEX', 'damage_type': 'radiant'},
-    'toll the dead': {'type': 'ranged_spell', 'damage': '2d12 necrotic', 'range': 'range 60 ft.', 'is_aoe': False, 'cooldown': 0, 'save_ability': 'WIS', 'damage_type': 'necrotic'},
-    'poison spray': {'type': 'ranged_spell', 'damage': '2d12 poison', 'range': 'range 10 ft.', 'is_aoe': False, 'cooldown': 0, 'save_ability': 'CON', 'damage_type': 'poison'},
-    'acid splash': {'type': 'ranged_spell', 'damage': '2d6 acid', 'range': 'range 60 ft.', 'is_aoe': False, 'cooldown': 0, 'save_ability': 'DEX', 'damage_type': 'acid'},
-    'vicious mockery': {'type': 'ranged_spell', 'damage': '2d4 psychic', 'range': 'range 60 ft.', 'is_aoe': False, 'cooldown': 0, 'save_ability': 'WIS', 'damage_type': 'psychic'},
-
-    # Leveled Single Target Spells (cooldown=2)
-    'magic missile': {'type': 'ranged_spell', 'damage': '3d4+3 force', 'range': 'range 120 ft.', 'is_aoe': False, 'cooldown': 2, 'damage_type': 'force'},
-    'guiding bolt': {'type': 'ranged_spell', 'damage': '4d6 radiant', 'range': 'range 120 ft.', 'is_aoe': False, 'cooldown': 2, 'damage_type': 'radiant'},
-    'inflict wounds': {'type': 'melee_spell', 'damage': '3d10 necrotic', 'range': 'reach 5 ft.', 'is_aoe': False, 'cooldown': 2, 'damage_type': 'necrotic'},
-    'scorching ray': {'type': 'ranged_spell', 'damage': '4d6 fire', 'range': 'range 120 ft.', 'is_aoe': False, 'cooldown': 2, 'damage_type': 'fire'},
-    'spiritual weapon': {'type': 'ranged_spell', 'damage': '1d8+3 force', 'range': 'range 60 ft.', 'is_aoe': False, 'cooldown': 2, 'damage_type': 'force'},
-    'blight': {'type': 'ranged_spell', 'damage': '8d8 necrotic', 'range': 'range 30 ft.', 'is_aoe': False, 'cooldown': 2, 'save_ability': 'CON', 'damage_type': 'necrotic'},
-    'disintegrate': {'type': 'ranged_spell', 'damage': '10d6+40 force', 'range': 'range 60 ft.', 'is_aoe': False, 'cooldown': 3, 'save_ability': 'DEX', 'damage_type': 'force'},
-
-    # Leveled AoE / Special Action Spells (is_aoe=True, cooldown=2)
-    'fireball': {'type': 'saving_throw', 'damage': '8d6 fire', 'range': 'range 150 ft.', 'is_aoe': True, 'cooldown': 2, 'save_ability': 'DEX', 'damage_type': 'fire'},
-    'lightning bolt': {'type': 'saving_throw', 'damage': '8d6 lightning', 'range': '100-foot line', 'is_aoe': True, 'cooldown': 2, 'save_ability': 'DEX', 'damage_type': 'lightning'},
-    'cone of cold': {'type': 'saving_throw', 'damage': '8d8 cold', 'range': '60-foot cone', 'is_aoe': True, 'cooldown': 2, 'save_ability': 'CON', 'damage_type': 'cold'},
-    'ice storm': {'type': 'saving_throw', 'damage': '2d8 bludgeoning + 4d6 cold', 'range': 'range 300 ft.', 'is_aoe': True, 'cooldown': 2, 'save_ability': 'DEX', 'damage_type': 'cold'},
-    'burning hands': {'type': 'saving_throw', 'damage': '3d6 fire', 'range': '15-foot cone', 'is_aoe': True, 'cooldown': 2, 'save_ability': 'DEX', 'damage_type': 'fire'},
-    'shatter': {'type': 'saving_throw', 'damage': '3d8 thunder', 'range': 'range 60 ft.', 'is_aoe': True, 'cooldown': 2, 'save_ability': 'CON', 'damage_type': 'thunder'},
-    'chain lightning': {'type': 'saving_throw', 'damage': '10d8 lightning', 'range': 'range 150 ft.', 'is_aoe': True, 'cooldown': 3, 'save_ability': 'DEX', 'damage_type': 'lightning'},
-}
-
-
-def _parse_enemy_spells(enemy, participant=None):
-    """
-    Parse offensive and AoE spells from EnemyAction('Spellcasting') or EnemySpell.
-    Returns list of dicts suitable for enemy_attacks or special_actions.
-    Leaves out the spells that the participant has no daily uses left of.
-    """
-    if not enemy:
-        return []
-
-    spells = []
-    seen_names = set()
-
-    spell_actions = enemy.actions.filter(
-        models.Q(name__icontains='spellcasting') | models.Q(name__icontains='innate spell')
-    )
-
-    combined_text = " ".join([a.description for a in spell_actions] + [a.name for a in spell_actions]).lower()
-
-    if hasattr(enemy, 'spells'):
-        enemy_spell_names = [s.name.lower() for s in enemy.spells.all()]
-        combined_text += " " + " ".join(enemy_spell_names)
-
-    if not combined_text.strip():
-        return []
-
-    bonus_match = re.search(r'\+(\d+)\s+to hit', combined_text)
-    dc_match = re.search(r'(?:spell save dc|dc)\s+(\d+)', combined_text)
-
-    stats = getattr(enemy, 'stats', None)
-    int_mod = getattr(stats, 'intelligence_modifier', 0) or 0
-    wis_mod = getattr(stats, 'wisdom_modifier', 0) or 0
-    cha_mod = getattr(stats, 'charisma_modifier', 0) or 0
-    stat_mod = max(int_mod, wis_mod, cha_mod, 3)
-    prof = getattr(stats, 'proficiency_bonus', 2) or 2
-
-    spell_bonus = int(bonus_match.group(1)) if bonus_match else (stat_mod + prof)
-    spell_dc = int(dc_match.group(1)) if dc_match else (8 + stat_mod + prof)
-
-    spent = participant.spent_enemy_spells() if participant else set()
-    for spell_name, data in SPELL_DATA.items():
-        if spell_name in spent:
-            continue
-        if re.search(rf'\b{re.escape(spell_name)}\b', combined_text):
-            title_name = spell_name.title()
-            if title_name in seen_names:
-                continue
-            seen_names.add(title_name)
-
-            parsed = ParsedSpellAction(
-                name=title_name,
-                attack_type=data['type'],
-                attack_bonus=spell_bonus,
-                damage_formula=data['damage'],
-                reach_or_range=data['range'],
-                saving_throw_dc=spell_dc,
-                saving_throw_ability=data.get('save_ability', 'DEX'),
-                half_damage_on_save=True,
-                damage_type=data.get('damage_type', 'fire'),
-                is_special=data['is_aoe'],
-                cooldown_rounds=data['cooldown'],
-            )
-
-            spells.append({
-                'name': title_name,
-                'bonus': spell_bonus,
-                'damage': data['damage'],
-                'action_obj': parsed,
-                'is_spell': True,
-                'is_special': data['is_aoe'],
-                'is_attack': not data['is_aoe'],
-                'cooldown_rounds': data['cooldown'],
-            })
-
-    return spells
-
-
-def _get_parsed_spell_special_actions(enemy, participant=None):
-    """Extract ready high-impact AoE / saving throw spells from spellcasting actions."""
-    if not enemy:
-        return []
-    parsed_spells = _parse_enemy_spells(enemy, participant)
-    return [sp['action_obj'] for sp in parsed_spells if sp.get('is_special') and sp.get('action_obj')]
-
-
 def _get_ready_special_action(participant, enemy, session=None):
     """
     Return a charged high-impact special action (breath weapon, AoE saving throw, or high-level spell).
@@ -646,13 +550,6 @@ def _get_ready_special_action(participant, enemy, session=None):
             ready_round = cooldowns.get(act.name, 0)
             if current_round >= ready_round:
                 ready_actions.append(act)
-
-    # 3. Check parsed AoE spells from Spellcasting if any
-    spell_aoe_actions = _get_parsed_spell_special_actions(enemy, participant)
-    for sp_act in spell_aoe_actions:
-        ready_round = cooldowns.get(sp_act.name, 0)
-        if current_round >= ready_round:
-            ready_actions.append(sp_act)
 
     if not ready_actions:
         return None
@@ -702,12 +599,6 @@ def _get_enemy_attacks(participant, enemy):
                 'cooldown_rounds': cooldown,
             })
 
-        # Parse spells from Spellcasting action(s) or enemy.spells if available
-        parsed_spells = _parse_enemy_spells(enemy, participant)
-        for sp in parsed_spells:
-            if sp.get('is_attack'):
-                attacks.append(sp)
-
         if not attacks:
             # Fallback to legacy EnemyAttack (excluding any named Multiattack or Spellcasting)
             for atk in enemy.attacks.exclude(name__icontains='multiattack').exclude(name__icontains='spellcasting'):
@@ -733,13 +624,6 @@ def _get_enemy_attacks(participant, enemy):
         })
     
     return attacks
-
-
-def _without_spent_spells(participant, attacks):
-    if not any(attack.get('is_spell') for attack in attacks):
-        return attacks
-    spent = participant.spent_enemy_spells()
-    return [a for a in attacks if not (a.get('is_spell') and a['name'].lower() in spent)]
 
 
 def _split_half(parts):
@@ -1371,8 +1255,6 @@ def _execute_special_action(session, attacker, targets, action_obj):
         attacker.feature_uses['last_special_used'] = action_name
         fields_to_update.append('feature_uses')
     attacker.save(update_fields=fields_to_update)
-    if isinstance(action_obj, ParsedSpellAction):
-        attacker.use_enemy_spell(action_name)
 
     summary_desc = f"{attacker.get_name()} unleashes {action_name}! " + ", ".join(affected_summaries)
 
@@ -1649,8 +1531,6 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
         attacker.feature_uses['cooldowns'][attack_name] = curr_r + attack['cooldown_rounds']
     fields_to_update.append('feature_uses')
     attacker.save(update_fields=fields_to_update)
-    if isinstance(action_obj, ParsedSpellAction):
-        attacker.use_enemy_spell(attack_name)
 
     return result
 
@@ -1977,9 +1857,11 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
     Evaluate and execute a legendary action for an enemy boss at the end of another creature's turn.
     5e rule: Max 3 points per round, used 1 at a time at the end of another creature's turn.
     """
-    if not boss or not boss.is_active or boss.current_hp <= 0 or boss.is_incapacitated():
+    from combat.lasting_spells import away, charmers_of, stays_out
+    if not boss or not boss.is_active or boss.current_hp <= 0 or boss.is_incapacitated() or stays_out(boss):
         return None
 
+    from combat.models import CombatAction
     enemy = boss.resolve_enemy()
 
     # Auto-initialize legendary actions max if not set
@@ -2004,6 +1886,8 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
             is_active=True,
             current_hp__gt=0
         ).exclude(id=boss.id))
+    charmers = charmers_of(boss)
+    targets = [t for t in targets if not away(t) and t.pk not in charmers]
     if not targets:
         return None
 
@@ -2036,12 +1920,28 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
             a for a in leg_actions
             if 'wing' not in a.name.lower() and (a.attack_type != 'utility' or a.damage_rolls.exists())
         ]
-        for a in sorted(usable, key=lambda a: a.name == last_used):
-            if _legendary_targets(boss, targets, a):
-                chosen_name = a.name
-                chosen_cost = a.legendary_cost or 1
-                action_obj = a
-                break
+        usable = [a for a in sorted(usable, key=lambda a: a.name == last_used) if _legendary_targets(boss, targets, a)]
+        power = 0.65 * max([
+            monster_spells.mean(' + '.join(d.formula for d in a.damage_rolls.all())) for a in usable], default=0)
+        plan = monster_spells.plan_spell(session, boss, targets, 'legendary', power)
+        # Take turns between spells and attacks when both are good
+        if plan and (not usable or plan.value > power * (1.5 if plan.spell.action == last_used else 0.5)):
+            entry = monster_spells.cast(session, boss, plan)
+            if entry:
+                boss.legendary_actions_remaining -= 1
+                boss.feature_uses['last_legendary_action'] = plan.spell.action
+                boss.save(update_fields=['legendary_actions_remaining', 'feature_uses'])
+                CombatAction.objects.create(
+                    combat_session=session, actor=boss, action_type='legendary_action',
+                    attack_name=plan.spell.action, is_legendary_action=True, legendary_action_cost=1,
+                    round_number=session.current_round, turn_number=session.current_turn_index,
+                    description=(
+                        f"⚡ [LEGENDARY ACTION] {boss.get_name()} uses {plan.spell.action} to cast {plan.spell.name}! "
+                        f"({boss.legendary_actions_remaining} legendary actions left)."))
+                return {**entry, 'type': 'legendary_action', 'action_name': plan.spell.action}
+        if usable:
+            action_obj = usable[0]
+            chosen_name, chosen_cost = action_obj.name, action_obj.legendary_cost or 1
         if not chosen_name and leg_actions:
             return None
 
@@ -2073,7 +1973,6 @@ def execute_ai_legendary_action(session, boss, trigger_participant=None):
     boss.save(update_fields=['legendary_actions_remaining'])
 
     from bestiary.models import Condition
-    from combat.models import CombatAction
 
     # Execute Wing Attack (Saving throw + Knock Prone + Reposition)
     if 'wing' in chosen_name.lower():
