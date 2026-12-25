@@ -14,6 +14,11 @@ def always(name):
     return mock.patch.dict('combat.monster_spells.CONTROL', {name: 1000})
 
 
+def hero_rolls(number):
+    """The die that a target rolls for its first save against a spell."""
+    return mock.patch('combat.views.combat_action_views.roll_d20', return_value=(number, str(number)))
+
+
 class MonsterCastingCase(MonsterFightCase):
     def setUp(self):
         super().setUp()
@@ -75,7 +80,7 @@ class StatBlockTests(MonsterCastingCase):
 class MonsterCastingTests(MonsterCastingCase):
     def test_a_naga_holds_a_hero_until_a_save_ends_it(self):
         naga = self.on_map('Spirit Naga')
-        with always('hold person'), mock.patch.object(CombatParticipant, 'get_save_modifier', return_value=-30):
+        with always('hold person'), hero_rolls(1):
             entries = self.turn(naga)
         self.assertIn('Hold Person', [e.get('action_name') for e in entries])
         self.assertIn('paralyzed', self.conditions())
@@ -200,7 +205,7 @@ class LegendarySpellTests(MonsterCastingCase):
         dragon = self.on_map('Adult Black Dragon', y=10, legendary_actions_max=3, legendary_actions_remaining=3)
         dragon.reset_turn()
         dragon.save()
-        with always('fear'), mock.patch.object(CombatParticipant, 'get_save_modifier', return_value=-30):
+        with always('fear'), hero_rolls(1):
             entry = execute_ai_legendary_action(self.session, dragon)
         self.assertEqual(entry['action_name'], 'Frightful Presence')
         self.assertIn('frightened', self.conditions())
