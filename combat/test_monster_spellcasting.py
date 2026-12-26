@@ -149,6 +149,25 @@ class MonsterCastingTests(MonsterCastingCase):
         self.assertFalse(fiend.recharge_state['Hellfire Spellcasting'])
         self.assertIsNone(monster_spells.plan_spell(self.session, fiend, [self.hero], 'action', 1))
 
+    def test_devastating_spells_share_a_cooldown(self):
+        mage = self.on_map('Mage', y=0)
+        big = {'fireball', 'cone of cold'}
+
+        def plan(round_number):
+            self.session.current_round = round_number
+            self.session.save()
+            return monster_spells.plan_spell(self.session, mage, [self.hero], 'action', 1, only=big)
+        self.assertTrue(monster_spells.cast(self.session, mage, plan(1)))
+        self.assertEqual([bool(plan(n)) for n in (1, 2, 3, 4)], [False, False, False, True])
+
+    def test_which_spells_are_devastating(self):
+        update('Mage', 'Lich', 'Adult Red Dragon', 'Spirit Naga', 'Priest')
+        big = {s.name for m in Enemy.objects.all() for s in monster_spells.spells_of(m)
+               if monster_spells.is_devastating(s)}
+        self.assertLessEqual({'Fireball', 'Cone of Cold', 'Finger of Death', 'Power Word Kill'}, big)
+        self.assertEqual(big & {'Scorching Ray', 'Command', 'Healing Word', 'Misty Step', 'Shield', 'Hold Person',
+                                'Spirit Guardians'}, set())
+
     def test_a_spell_it_cannot_cast_costs_nothing(self):
         mage = self.on_map('Mage')
         plan = monster_spells.plan_spell(self.session, mage, [self.hero], 'action', 1, only={'fireball'})

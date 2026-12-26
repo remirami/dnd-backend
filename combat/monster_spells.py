@@ -59,6 +59,9 @@ GOES_ON = {
 ONLY_HUMANOIDS = {'hold person', 'charm person', 'dominate person'}
 HIDES = {'fog cloud', 'darkness'}
 MOST_TARGETS = {'chain lightning': 4}
+# Not in the rules, but for balance: after a devastating spell, a monster casts no other for two whole rounds
+COOLDOWN_ROUNDS = 3
+DEVASTATING_DAMAGE = 20  # on average, to one target
 AFRAID = 0.5  # with less than this share of its hit points, a monster hides and allies heal it
 
 
@@ -294,6 +297,19 @@ def _damage(name, rule, level):
     return amount + mean(rule.get('damage2')) + (0.5 * mean(rule['burst']) if rule.get('burst') else 0)
 
 
+def is_devastating(spell):
+    """Whether it can turn the fight by itself: much damage, or a hero out of the fight."""
+    name, rule = spell.name.lower(), _rule(spell.name)
+    if name in ('power word kill', 'power word stun'):
+        return True
+    return rule.get('base_level', 0) >= 3 and (
+        _damage(name, rule, spell.level) >= DEVASTATING_DAMAGE or CONTROL.get(name, 0) >= 1)
+
+
+def _on_cooldown(session, caster, spell):
+    return session.current_round < _uses(caster).get('big_spell_ready', 0) and is_devastating(spell)
+
+
 def _harm(session, caster, foes, friends, spell, power):
     """A plan for a spell against the foes, or None."""
     name, rule = spell.name.lower(), _rule(spell.name)
@@ -402,7 +418,7 @@ def plan_spell(session, caster, foes, cost, power, only=None):
             continue
         again = lasting_spells.is_repeat(session, caster, name, spell.level)
         if not again:
-            if not can_cast(caster, spell):
+            if not can_cast(caster, spell) or _on_cooldown(session, caster, spell):
                 continue
             if caster.is_concentrating and lasting_spells.needs_concentration(name, spell.level):
                 continue
@@ -447,6 +463,7 @@ def cast(session, caster, plan):
     spell = plan.spell
     economy = ('action_used', 'bonus_action_used', 'attacks_remaining')
     before = {field: getattr(caster, field) for field in economy}
+    repeated = lasting_spells.is_repeat(session, caster, spell.name.lower(), spell.level)
     caster.save()
     CombatParticipant.objects.filter(pk=caster.pk).update(
         action_used=False, bonus_action_used=False, attacks_remaining=1)
@@ -471,6 +488,8 @@ def cast(session, caster, plan):
 
     _spend(caster, spell)
     _uses(caster)['last_spell'] = spell.name
+    if is_devastating(spell) and not repeated:
+        _uses(caster)['big_spell_ready'] = session.current_round + COOLDOWN_ROUNDS
     if spell.cost == 'action':
         caster.action_used, caster.attacks_remaining = True, 0
     elif spell.cost == 'bonus':
