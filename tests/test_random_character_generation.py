@@ -190,7 +190,9 @@ class RandomCharacterGenerationTests(APITestCase):
         char = create_random_character(self.user, ruleset_version='2024', character_class_id=self.fighter_cls.id)
         armor_items = char.character_items.filter(item__category__name='Armor')
         self.assertTrue(armor_items.exists(), "Fighter should receive armor or shield")
-        self.assertGreaterEqual(char.stats.armor_class, 11)
+        # Leather Armor, the lightest that they get, with the Dexterity that was rolled
+        dex_mod = (char.stats.dexterity - 10) // 2
+        self.assertGreaterEqual(char.stats.armor_class, 11 + min(dex_mod, 0))
 
     def test_paladin_starting_armor_and_ac(self):
         """Paladins start with Chain Mail and have AC >= 16"""

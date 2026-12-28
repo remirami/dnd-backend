@@ -7,11 +7,13 @@ next_turn, and end. All other actions are inherited from mixins.
 """
 import logging
 
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from bestiary.models import Enemy
 from characters.models import Character
 from combat.access import sessions_for, usable_characters
 from combat.models import CombatParticipant, CombatSession
@@ -329,7 +331,6 @@ class CombatSessionViewSet(
             # Support both EncounterEnemy (for campaigns) and direct Enemy (for practice)
             if enemy_id:
                 # Practice mode: add enemy directly
-                from bestiary.models import Enemy
                 try:
                     enemy = Enemy.objects.get(pk=enemy_id)
                 except Enemy.DoesNotExist:
@@ -414,6 +415,55 @@ class CombatSessionViewSet(
                 status=status.HTTP_400_BAD_REQUEST
             )
     
+    @action(detail=True, methods=['post'])
+    def set_enemies(self, request, pk=None):
+        """
+        Fight these monsters instead of the ones picked so far, before the combat starts.
+
+        Body: {"enemies": [{"enemy_id": 12, "count": 3}]}
+        """
+        session = self.get_object()
+        if session.status != 'preparing':
+            return Response({"error": "The combat has already started"}, status=status.HTTP_400_BAD_REQUEST)
+
+        wanted = []
+        entries = request.data.get('enemies')
+        for entry in entries if isinstance(entries, list) else [None]:
+            try:
+                pk, count = int(entry['enemy_id']), int(entry.get('count', 1))
+            except (AttributeError, KeyError, TypeError, ValueError):
+                return Response({"error": "Each enemy needs an 'enemy_id' and a 'count'"},
+                                status=status.HTTP_400_BAD_REQUEST)
+            if not 1 <= count <= MAX_ENEMY_PARTICIPANTS:
+                return Response({"error": f"A count is 1 to {MAX_ENEMY_PARTICIPANTS}"},
+                                status=status.HTTP_400_BAD_REQUEST)
+            wanted.append((pk, count))
+
+        heroes = session.participants.exclude(participant_type='enemy').count()
+        total = sum(count for _, count in wanted)
+        if total > MAX_ENEMY_PARTICIPANTS or heroes + total > MAX_TOTAL_PARTICIPANTS:
+            return Response(
+                {"error": f"Too many enemies (maximum {MAX_ENEMY_PARTICIPANTS}, and "
+                          f"{MAX_TOTAL_PARTICIPANTS} participants in all)"},
+                status=status.HTTP_400_BAD_REQUEST)
+
+        found = {e.pk: e for e in Enemy.objects.filter(
+            pk__in=[pk for pk, _ in wanted], stats__isnull=False).select_related('stats')}
+        if any(pk not in found for pk, _ in wanted):
+            return Response({"error": "Enemy not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        with transaction.atomic():
+            session.participants.filter(participant_type='enemy').delete()
+            for pk, count in wanted:
+                enemy = found[pk]
+                for number in range(1, count + 1):
+                    CombatParticipant.objects.create(
+                        combat_session=session, participant_type='enemy', initiative=0,
+                        name=f'{enemy.name} {number}' if count > 1 else enemy.name,
+                        current_hp=enemy.stats.hit_points, max_hp=enemy.stats.hit_points,
+                        armor_class=enemy.stats.armor_class)
+        return Response({"session": self.get_fresh_serialized_session(session)})
+
     @action(detail=True, methods=['post'])
     def remove_participant(self, request, pk=None):
         """Remove a participant from combat (before or during combat setup)"""
