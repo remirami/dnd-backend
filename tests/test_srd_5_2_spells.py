@@ -311,12 +311,14 @@ class SpellCombatTests(APITestCase):
                 hostile = set(mechanics) & {'damage', 'after_hit', 'target_range'} or spell['range'] != 'Self'
                 helps = mechanics.get('healing') or spell['name'] == 'Spare the Dying'
                 on = self.caster if helps or not hostile else self.target
+                # This one has to be aimed, at free tiles
+                aim = {'area_x': 40, 'area_y': 15} if spell['name'] == 'Prismatic Wall' else {}
                 if spell['name'] == 'Spare the Dying':
                     CombatParticipant.objects.filter(pk=self.target.pk).update(current_hp=0, participant_type='character')
                     on = self.target
                 with mock.patch('combat.views.CombatSessionViewSet.get_serializer', return_value=mock.Mock(data={})), \
                         mock.patch('combat.spell_attacks.roll_d20', return_value=(19, '')):
-                    response = self.cast(spell['name'], targets=[on])
+                    response = self.cast(spell['name'], targets=[on], **aim)
                 self.assertEqual(response.status_code, 200, response.data)
                 dice = re.match(r'(\d+)d', mechanics.get('damage', ''))
                 # These harm on later turns, or by themselves where they appear

@@ -58,6 +58,8 @@ class LastLastingSpellTests(LastingSpellCase):
         self.cast('Wall of Ice', targets=[], area_x=20, area_y=25)
         with dice(1), saves(False):
             lasting_spells.after_move(self.session, self.target, [(20, 10), (20, 20)])
+            self.assertEqual(self.lost(), 0)  # still in front of it
+            lasting_spells.after_move(self.session, self.target, [(20, 20), (20, 25), (20, 30)])
         self.assertEqual(self.lost(), 5)
 
     def test_delayed_blast_fireball_grows_and_explodes(self):

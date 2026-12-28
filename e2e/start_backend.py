@@ -73,7 +73,7 @@ def concentrating_caster(name, spells):
     hero = Character.objects.create(user=user, name=name, level=5, character_class=wizard, race=human)
     CharacterStats.objects.create(
         character=hero, intelligence=18, constitution=30, hit_points=5000, max_hit_points=5000, armor_class=10,
-        spell_slots={'1': 4, '2': 3, '3': 2})
+        spell_slots={'1': 4, '2': 3, '3': 2, '4': 2, '5': 1})
     for spell, level in spells:
         CharacterSpell.objects.create(
             character=hero, spell=Spell.objects.get(name=spell), name=spell, level=level, is_prepared=True)
@@ -82,6 +82,7 @@ def concentrating_caster(name, spells):
 
 moon_caster = concentrating_caster('Tough Selene', [('Moonbeam', 2)])
 metal_caster = concentrating_caster('Tough Petra', [('Heat Metal', 2), ('Bestow Curse', 3)])
+object_caster = concentrating_caster('Tough Olga', [('Wall of Fire', 4), ('Animate Objects', 5)])
 
 
 def srd_hero(name, class_name, level=5, **stats):
@@ -112,6 +113,7 @@ CharacterItem.objects.create(character=rogue, item=shortsword, is_equipped=True,
     'caster': caster.pk,
     'moonCaster': moon_caster.pk,
     'metalCaster': metal_caster.pk,
+    'objectCaster': object_caster.pk,
     'druid': druid.pk,
     'rogue': rogue.pk,
     'monk': monk.pk,

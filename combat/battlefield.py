@@ -108,8 +108,12 @@ def is_tile_difficult(session, col: int, row: int) -> bool:
         tile_x = col * 5
         tile_y = row * 5
         active_effects = session.environmental_effects.filter(is_active=True)
+        from combat.lasting_spells import AREAS, is_difficult
         for eff in active_effects:
-            if eff.effect_type == 'terrain':
+            if eff.spell and eff.spell.get('name') in AREAS:
+                if is_difficult(eff, tile_x, tile_y):
+                    return True
+            elif eff.effect_type == 'terrain':
                 # If effect has a centered area (e.g. Grease spell)
                 if eff.cover_area_x is not None and eff.cover_area_y is not None:
                     rad = eff.cover_area_radius if eff.cover_area_radius is not None else 5
@@ -153,6 +157,11 @@ def calculate_tile_path(
     if hasattr(participant, 'get_size_dimensions'):
         mover_tiles = participant.get_size_dimensions().get('tiles', 1)
 
+    walls = set()
+    if getattr(participant, 'pk', None) and hasattr(session, 'environmental_effects'):
+        from combat.spell_walls import blocked_cells
+        walls = blocked_cells(session, participant)
+
     def is_footprint_clear(c: int, r: int) -> bool:
         """Check if all squares of this creature's footprint fit inside arena and avoid solid obstacles."""
         for ox in range(mover_tiles):
@@ -161,7 +170,7 @@ def calculate_tile_path(
                 fr = r + oy
                 if fc < 0 or fc >= COLS or fr < 0 or fr >= ROWS:
                     return False
-                if is_tile_solid(session_id, fc, fr):
+                if is_tile_solid(session_id, fc, fr) or (fc, fr) in walls:
                     return False
         return True
 

@@ -109,6 +109,12 @@ class CampaignGenerator:
         else:
             return 'deadly'
     
+    @staticmethod
+    def _find_enemy(name):
+        """The monster with this name, or else one whose name contains it."""
+        return (Enemy.objects.filter(name__iexact=name).first()
+                or Enemy.objects.filter(name__icontains=name).first())
+
     def _generate_boss_encounter(self, biome, party_level, party_size):
         """
         Generate biome-specific boss encounter with minions
@@ -120,9 +126,7 @@ class CampaignGenerator:
         boss_data = get_random_boss_for_biome(biome)
         
         # Find boss enemy in database
-        boss_enemy = Enemy.objects.filter(
-            name__icontains=boss_data['boss_enemy_name']
-        ).first()
+        boss_enemy = self._find_enemy(boss_data['boss_enemy_name'])
         
         if not boss_enemy:
             # Fallback: Find any high-CR enemy
@@ -153,9 +157,7 @@ class CampaignGenerator:
         # Add minions (scaled by party size)
         minion_count = min(party_size, 3)  # Max 3 minions
         for i, minion_name in enumerate(boss_data['minions'][:minion_count]):
-            minion = Enemy.objects.filter(
-                name__icontains=minion_name
-            ).first()
+            minion = self._find_enemy(minion_name)
             
             if minion:
                 minion_hp = minion.stats.hit_points if hasattr(minion, 'stats') else 20

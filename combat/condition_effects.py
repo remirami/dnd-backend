@@ -230,6 +230,13 @@ def is_condition_immune(participant, condition_name, is_magical: bool = True):
         if hasattr(participant, 'has_buff') and (participant.has_buff('protection from evil and good') or participant.has_buff('protection from undead')):
             return True
 
+    from combat.spell_walls import is_animated_object
+    if is_animated_object(participant) and clean_cond in (
+            'charmed', 'exhaustion', 'frightened', 'paralyzed', 'poisoned'):
+        return True
+    if clean_cond == 'charmed' and hasattr(participant, 'has_buff') and participant.has_buff('mind blank'):
+        return True
+
     from combat.srd_class_features import is_immune_to
     if is_immune_to(participant, clean_cond):
         return True

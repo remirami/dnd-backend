@@ -12,6 +12,7 @@ import math
 import random
 
 from bestiary.models import Condition
+from combat import spell_walls
 from combat.srd_class_features import damage_share, roll_save
 from combat.utils import calculate_damage
 
@@ -103,10 +104,16 @@ _WITHOUT_CONCENTRATION = {'blindness/deafness', 'charm monster', 'charm person',
 #   moves   how far the caster can move it by using the spell again
 #   on_cast it affects those in it as soon as it appears, by itself
 #   heals   (dice, more dice per slot level) for the caster's side, instead of harm
+#   wall    its length: it stands straight, and `radius` is half of it
+#   beyond  how far from its far side a wall still harms those who end their turn there
+#   difficult  it is difficult terrain; all areas of the 'terrain' type are
 #   flat    a fixed amount of damage, and the total after which the spell is over
 AREAS = {
     'black tentacles': {'row': ('terrain', 'thick_vegetation'), 'radius': 10, 'square': True, 'when': 'end', 'enter': True},
-    'blade barrier': {'row': ('hazard', 'blades'), 'radius': 10, 'when': 'end', 'enter': True},
+    'antilife shell': {'row': ('hazard', 'shell'), 'radius': 10, 'follows': True},
+    'aura of life': {'row': ('hazard', 'celestial'), 'radius': 30, 'follows': True},
+    'blade barrier': {
+        'row': ('hazard', 'blades'), 'radius': 50, 'wall': 100, 'when': 'end', 'enter': True, 'difficult': True},
     'cloudkill': {'row': ('hazard', 'cloudkill'), 'radius': 20, 'when': 'end', 'enter': True, 'drifts': 10},
     'conjure animals': {
         'row': ('hazard', 'spirits'), 'radius': 10, 'when': 'end', 'enter': True, 'foes': True, 'moves': 30},
@@ -132,27 +139,33 @@ AREAS = {
         'row': ('hazard', 'spirits'), 'radius': 10, 'when': 'start', 'enter': True, 'foes': True, 'flat': (20, 60)},
     'holy aura': {'row': ('hazard', 'celestial'), 'radius': 30, 'follows': True},
     'incendiary cloud': {'row': ('hazard', 'fire_cloud'), 'radius': 20, 'when': 'end', 'enter': True, 'drifts': 10},
-    'insect plague': {'row': ('hazard', 'insects'), 'radius': 20, 'when': 'end', 'enter': True},
+    'insect plague': {'row': ('hazard', 'insects'), 'radius': 20, 'when': 'end', 'enter': True, 'difficult': True},
     'moonbeam': {'row': ('hazard', 'moonbeam'), 'radius': 5, 'when': 'end', 'enter': True},
+    'prismatic wall': {'row': ('hazard', 'prismatic'), 'radius': 45, 'wall': 90, 'enter': True, 'foes': True},
     'silence': {'row': ('hazard', 'silence'), 'radius': 20},
     'sleet storm': {'row': ('terrain', 'ice'), 'radius': 20, 'when': 'start', 'enter': True},
-    'spike growth': {'row': ('hazard', 'spike_growth'), 'radius': 20},
+    'spike growth': {'row': ('hazard', 'spike_growth'), 'radius': 20, 'difficult': True},
     'spirit guardians': {'row': ('hazard', 'spirits'), 'radius': 15, 'when': 'end', 'enter': True, 'follows': True},
     'stinking cloud': {'row': ('hazard', 'poison_gas'), 'radius': 20, 'when': 'start'},
     'storm of vengeance': {'row': ('hazard', 'storm'), 'radius': 300},
     # Whoever goes through it meets the frigid air of a broken wall
-    'wall of ice': {'row': ('hazard', 'ice_wall'), 'radius': 10, 'enter': True, 'save': 'CON', 'damage': ('5d6', 1, 'cold')},
+    'wall of force': {'row': ('hazard', 'force_wall'), 'radius': 50, 'wall': 100},
+    'wall of ice': {
+        'row': ('hazard', 'ice_wall'), 'radius': 50, 'wall': 100, 'enter': True, 'save': 'CON',
+        'damage': ('5d6', 1, 'cold')},
     'wall of thorns': {
-        'row': ('terrain', 'thick_vegetation'), 'radius': 10, 'when': 'end', 'enter': True,
+        'row': ('terrain', 'thick_vegetation'), 'radius': 30, 'wall': 60, 'when': 'end', 'enter': True,
         'damage': ('7d8', 1, 'slashing')},
-    'wall of fire': {'row': ('hazard', 'wall_of_fire'), 'radius': 15, 'when': 'end', 'enter': True, 'no_save': True},
+    'wall of fire': {
+        'row': ('hazard', 'wall_of_fire'), 'radius': 30, 'wall': 60, 'beyond': 10, 'when': 'end', 'enter': True,
+        'no_save': True},
     'web': {'row': ('terrain', 'thick_vegetation'), 'radius': 10, 'square': True, 'when': 'start', 'enter': True},
-    'wind wall': {'row': ('hazard', 'wind'), 'radius': 10},
+    'wind wall': {'row': ('hazard', 'wind'), 'radius': 25, 'wall': 50},
 }
 # Casting these does nothing yet to the creatures in the area: that comes on their turn, or from the area itself
 NOTHING_WHEN_CAST = {
     'conjure animals', 'conjure celestial', 'conjure elemental', 'delayed blast fireball', 'guardian of faith', 'sleet storm',
-    'stinking cloud', 'web'}
+    'stinking cloud', 'web', 'antilife shell', 'aura of life', 'prismatic wall', 'wall of force'}
 
 # Spells whose effect can be repeated on later turns without another slot, and what that takes
 REPEATABLE = {
@@ -529,7 +542,7 @@ def _place(area, x, y):
         area.hazard_area_x, area.hazard_area_y = x, y
 
 
-def start_area(session, caster, spell_name, spell_level, dc, x, y, targets=(), damage_type=None):
+def start_area(session, caster, spell_name, spell_level, dc, x, y, targets=(), damage_type=None, choice=None):
     """
     Put the spell on the battlefield, or move it there if the caster repeats it. `targets` already
     saved against it this turn. Returns the area, or None if the spell doesn't stay anywhere.
@@ -565,17 +578,27 @@ def start_area(session, caster, spell_name, spell_level, dc, x, y, targets=(), d
     area.description = f"{rule['name']}, cast by {caster.get_name()}"
     if settings.get('line'):
         area.spell['toward'] = _direction(caster, *aim)
+    if settings.get('wall'):
+        area.spell['toward'] = spell_walls.direction(caster, x, y, choice)
+        area.spell['wall'] = settings['wall']
     area.save()
     for target in targets:
         _had_its_turn(session, area, target)
+    if name == 'wall of force':
+        spell_walls.make_room(session, area)
     if settings.get('on_cast') and _has_map(session):
         _strike_all(session, area)
     return area
 
 
-def _covers(area, x, y):
+def _covers(area, x, y, beyond=False):
+    """Whether the area covers a tile. `beyond` adds the space next to a Wall of Fire that it heats."""
     center_x, center_y = _center(area)
     settings = AREAS[area.spell['name']]
+    if settings.get('wall'):
+        return spell_walls.in_wall(
+            (center_x, center_y), area.spell.get('toward') or [1, 0], settings['wall'], x, y,
+            settings.get('beyond', 0) if beyond else 0)
     if settings.get('line'):
         to_x, to_y = area.spell['toward']
         along = (x - center_x) * to_x + (y - center_y) * to_y
@@ -587,10 +610,10 @@ def _covers(area, x, y):
     return math.hypot(dx, dy) <= settings['radius'] + 1  # as the website draws it
 
 
-def _is_in(area, creature, at=None):
+def _is_in(area, creature, at=None, beyond=False):
     """Whether any part of the creature is in the area, now or if it stood `at` a place."""
     dx, dy = (at[0] - creature.position_x, at[1] - creature.position_y) if at else (0, 0)
-    return any(_covers(area, x + dx, y + dy) for x, y in creature.get_occupied_cells())
+    return any(_covers(area, x + dx, y + dy, beyond) for x, y in creature.get_occupied_cells())
 
 
 def _can_affect(area, creature):
@@ -621,6 +644,9 @@ def _strike(session, area, creature, by_entering=False):
         return
     spell = area.spell
     settings, rule = AREAS[spell['name']], _rule(spell['name'])
+    if spell['name'] == 'prismatic wall':
+        spell_walls.pass_layers(session, area, creature)
+        return
     if settings.get('heals') and creature.participant_type == area.caster.participant_type:
         _heal_in(session, area, creature)
         return
@@ -711,7 +737,7 @@ def _direction(caster, x, y):
     return [round(dx / distance, 4), round(dy / distance, 4)] if distance else [1, 0]
 
 
-def push(session, creature, toward, feet):
+def push(session, creature, toward, feet, force=False):
     """Move the creature in a straight line until something stops it. Returns the words for the log."""
     from combat.battlefield import is_tile_solid
     if not _has_map(session):
@@ -720,9 +746,11 @@ def push(session, creature, toward, feet):
              if not p.is_spell_object() for cell in p.get_occupied_cells()}
     cells = [(x - creature.position_x, y - creature.position_y) for x, y in creature.get_occupied_cells()]
     path = [(creature.position_x, creature.position_y)]
+    walls = set() if force else spell_walls.blocked_cells(session, creature, willing=False)
     for step in range(1, feet // 5 + 1):
         x, y = (start + round(part * step) * 5 for start, part in zip(path[0], toward))
         if any(not (0 <= x + cx <= 45 and 0 <= y + cy <= 35) or (x + cx, y + cy) in taken
+               or ((x + cx) // 5, (y + cy) // 5) in walls
                or is_tile_solid(session.pk, (x + cx) // 5, (y + cy) // 5) for cx, cy in cells):
             break
         path.append((x, y))
@@ -731,6 +759,8 @@ def push(session, creature, toward, feet):
     moved = max(abs(path[-1][0] - path[0][0]), abs(path[-1][1] - path[0][1]))
     creature.position_x, creature.position_y = path[-1]
     creature.save(update_fields=['position_x', 'position_y'])
+    if not force:
+        after_move(session, creature, path)
     return f' and is pushed {moved} ft away'
 
 
@@ -793,6 +823,12 @@ def _carry_along(session, area, path):
     """The area moved with its caster: it affects those it reached on the way."""
     others = [p for p in session.participants.filter(is_active=True) if _can_affect(area, p)]
     before = {p.pk for p in others if _is_in(area, p)}
+    if area.spell['name'] == 'antilife shell':
+        before = {p.pk for p in session.participants.filter(is_active=True) if _is_in(area, p)}
+        _place(area, *path[-1])
+        area.save()
+        spell_walls.shell_moved(session, area, before)
+        return
     reached = set()
     for x, y in path[1:]:
         _place(area, x, y)
@@ -836,7 +872,7 @@ def _in_areas(session, creature, when):
     if not _has_map(session):
         return
     for area in _areas(session).select_related('caster'):
-        if AREAS[area.spell['name']].get('when') == when and _is_in(area, creature):
+        if AREAS[area.spell['name']].get('when') == when and _is_in(area, creature, beyond=True):
             _strike(session, area, creature)
 
 
@@ -848,7 +884,9 @@ def start_turn(session, creature):
         for effect in list(effects_on(other)):
             if effect['caster'] != creature.pk:
                 continue
-            if effect.get('caster_turn'):
+            if effect.get('violet'):
+                spell_walls.violet(session, other, effect)
+            elif effect.get('caster_turn'):
                 _take_off(other, effect)
             elif effect.get('torments') and other.current_hp > 0:
                 dice, damage_type = effect['torments']
@@ -867,8 +905,13 @@ def start_turn(session, creature):
             elif area.spell['name'] == 'faithful hound':
                 _hound(session, area, creature)
         creature.refresh_from_db()
+    if creature.current_hp <= 0 and in_aura_of_life(creature):
+        creature.heal(1)
+        _log(session, creature, f'{creature.get_name()} regains 1 HP in the Aura of Life.')
     if creature.current_hp <= 0:
         return
+    if _has_map(session):
+        spell_walls.dazzle(session, creature)
     for effect in list(effects_on(creature)):
         if effect.get('away') or effect.get('idle'):
             _lose_actions(creature, effect.get('away') or effect['idle'], may_move=False)
@@ -1204,6 +1247,36 @@ def is_silenced(creature):
                for area in _areas_named(creature.combat_session, 'silence'))
 
 
+def _shot_through(area, attacker, target):
+    from combat.battlefield import get_line_tiles
+    start, end = ((p.position_x // 5, p.position_y // 5) for p in (attacker, target))
+    return any(_covers(area, c * 5, r * 5) for c, r in [start, *get_line_tiles(*start, *end), end])
+
+
+def in_aura_of_life(creature):
+    return any(area.caster.participant_type == creature.participant_type and _is_in(area, creature)
+               for area in _areas_named(creature.combat_session, 'aura of life'))
+
+
+def protection_from(creature, damage_type):
+    """('immunity' or 'resistance', the spell that gives it), or None."""
+    if damage_type == 'thunder' and is_silenced(creature):
+        return 'immunity', 'Silence'
+    if damage_type == 'psychic' and creature.has_buff('mind blank'):
+        return 'immunity', 'Mind Blank'
+    if damage_type in ('poison', 'psychic') and spell_walls.is_animated_object(creature):
+        return 'immunity', 'Animated Object'
+    if damage_type == 'necrotic' and in_aura_of_life(creature):
+        return 'resistance', 'Aura of Life'
+    return None
+
+
+def is_difficult(area, x, y):
+    """Whether the area of a spell makes the tile difficult terrain."""
+    settings = AREAS[area.spell['name']]
+    return bool(area.effect_type == 'terrain' or settings.get('difficult')) and _covers(area, x, y)
+
+
 def _in_holy_aura(creature):
     return any(area.caster.participant_type == creature.participant_type and _is_in(area, creature)
                for area in _areas_named(creature.combat_session, 'holy aura'))
@@ -1237,8 +1310,7 @@ def attack_hindered(attacker, target, is_melee):
         _save(attacker)
         reasons.append('Weakened by a ray')
     if not is_melee and any(
-            _is_in(area, attacker) != _is_in(area, target)
-            for area in _areas_named(attacker.combat_session, 'wind wall')):
+            _shot_through(area, attacker, target) for area in _areas_named(attacker.combat_session, 'wind wall')):
         reasons.append('Shot through a Wind Wall')
     if _in_holy_aura(target):
         reasons.append('Target is in a Holy Aura')

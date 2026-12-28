@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from combat import lasting_spells
 from combat.condition_effects import is_condition_immune
 from combat.spell_rules import SPELL_RULES, scale_upcast_spell_damage
+from combat.spell_walls import barrier_between, direction, in_wall
 
 logger = logging.getLogger(__name__)
 
@@ -220,6 +221,8 @@ def _in_area(shape, size, origin, aim, creature):
         along = (dx * (aim[0] - origin[0]) + dy * (aim[1] - origin[1])) / length
         beside = math.sqrt(max(0, distance ** 2 - along ** 2))
         return along > 0 and beside <= (along / 2 if shape == 'cone' else 2.5)
+    if shape == 'wall':
+        return in_wall(aim, origin, size, creature.position_x, creature.position_y)
     if shape == 'cube':
         return max(abs(dx), abs(dy)) <= size / 2
     return math.hypot(dx, dy) <= size
@@ -248,6 +251,8 @@ def _best_area(caster, foes, friends, name, rule):
                                         or not (0 <= aim[0] <= 45 and 0 <= aim[1] <= 35)):
                     continue
                 origin = here if from_caster else aim
+                if shape == 'wall':
+                    origin = direction(caster, *aim)  # the way it faces
                 caught = [t for t in foes if _in_area(shape, size, origin, aim, t)]
                 if len(caught) <= len(best[0]):
                     continue
@@ -409,7 +414,7 @@ def plan_spell(session, caster, foes, cost, power, only=None):
     friends = list(session.participants.filter(
         participant_type=caster.participant_type, is_active=True, current_hp__gt=0))
     friends = [caster if f.pk == caster.pk else f for f in friends if not f.is_spell_object()]
-    foes = [t for t in foes if t.current_hp > 0 and t.is_active]
+    foes = [t for t in foes if t.current_hp > 0 and t.is_active and not barrier_between(caster, t)]
     last = _uses(caster).get('last_spell')
     plans = []
     for spell in spells_of(caster.resolve_enemy()):

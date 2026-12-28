@@ -277,6 +277,20 @@ test('Heat Metal burns again as a Bonus Action, without another slot', async ({ 
   expect(await slotsUsed()).toBe(before + 1);
 });
 
+test('animated objects attack together on one Bonus Action', async ({ page, startFight }) => {
+  const fight = await startFight('Ogre', data().objectCaster);
+  await fight.letMonsterComeClose();
+  await page.getByRole('button', { name: /Spellbook/ }).first().click();
+  await page.getByRole('button', { name: /Animate Objects/ }).first().click();
+  await page.getByRole('button', { name: 'Cast Animate Objects' }).click();
+  const objects = async () => (await fight.session()).participants.filter((p: { name: string }) => /Animated Object/.test(p.name)).length;
+  await expect.poll(objects).toBe(4); // Intelligence +4
+  await page.getByRole('button', { name: 'Strike', exact: true }).first().click();
+  await expect.poll(async () => (await fight.actions()).filter((a) => a.attack_name === 'Slam').length).toBe(4);
+  const hero = await fight.heroState();
+  expect([hero.action_used, hero.bonus_action_used]).toEqual([true, true]);
+});
+
 test('fire does nothing to a Fire Elemental', async ({ page, startFight }) => {
   const fight = await startFight('Fire Elemental', data().caster);
   const bolts = async () => (await fight.actions()).filter((action) => action.attack_name === 'Fire Bolt');

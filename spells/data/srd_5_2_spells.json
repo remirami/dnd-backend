@@ -224,7 +224,22 @@
    "sorcerer",
    "wizard"
   ],
-  "mechanics": {}
+  "mechanics": {
+   "choices": [
+    {
+     "value": "small",
+     "label": "Medium or smaller objects: one for each point of your spellcasting modifier"
+    },
+    {
+     "value": "large",
+     "label": "Large objects: half as many"
+    },
+    {
+     "value": "huge",
+     "label": "Huge objects: a third as many"
+    }
+   ]
+  }
  },
  {
   "name": "Antilife Shell",
@@ -727,9 +742,19 @@
    "save_type": "DEX",
    "half_on_save": true,
    "area": {
-    "shape": "sphere",
-    "size": 10
-   }
+    "shape": "wall",
+    "size": 100
+   },
+   "choices": [
+    {
+     "value": "across",
+     "label": "Stands across your line of sight"
+    },
+    {
+     "value": "along",
+     "label": "Runs along your line of sight"
+    }
+   ]
   }
  },
  {
@@ -5711,7 +5736,22 @@
    "bard",
    "wizard"
   ],
-  "mechanics": {}
+  "mechanics": {
+   "area": {
+    "shape": "wall",
+    "size": 90
+   },
+   "choices": [
+    {
+     "value": "across",
+     "label": "Stands across your line of sight"
+    },
+    {
+     "value": "along",
+     "label": "Runs along your line of sight"
+    }
+   ]
+  }
  },
  {
   "name": "Private Sanctum",
@@ -7667,7 +7707,21 @@
    "damage_type": "fire",
    "upcast_dice": 1,
    "save_type": "DEX",
-   "half_on_save": true
+   "half_on_save": true,
+   "area": {
+    "shape": "wall",
+    "size": 60
+   },
+   "choices": [
+    {
+     "value": "across",
+     "label": "Stands across your line of sight (burns the far side)"
+    },
+    {
+     "value": "along",
+     "label": "Runs along your line of sight"
+    }
+   ]
   }
  },
  {
@@ -7687,7 +7741,22 @@
   "classes": [
    "wizard"
   ],
-  "mechanics": {}
+  "mechanics": {
+   "area": {
+    "shape": "wall",
+    "size": 100
+   },
+   "choices": [
+    {
+     "value": "across",
+     "label": "Stands across your line of sight"
+    },
+    {
+     "value": "along",
+     "label": "Runs along your line of sight"
+    }
+   ]
+  }
  },
  {
   "name": "Wall of Ice",
@@ -7711,7 +7780,21 @@
    "damage_type": "cold",
    "upcast_dice": 2,
    "save_type": "DEX",
-   "half_on_save": true
+   "half_on_save": true,
+   "area": {
+    "shape": "wall",
+    "size": 100
+   },
+   "choices": [
+    {
+     "value": "across",
+     "label": "Stands across your line of sight"
+    },
+    {
+     "value": "along",
+     "label": "Runs along your line of sight"
+    }
+   ]
   }
  },
  {
@@ -7759,9 +7842,19 @@
    "save_type": "DEX",
    "half_on_save": true,
    "area": {
-    "shape": "sphere",
-    "size": 10
-   }
+    "shape": "wall",
+    "size": 60
+   },
+   "choices": [
+    {
+     "value": "across",
+     "label": "Stands across your line of sight"
+    },
+    {
+     "value": "along",
+     "label": "Runs along your line of sight"
+    }
+   ]
   }
  },
  {
@@ -7926,7 +8019,21 @@
    "damage": "4d8",
    "damage_type": "bludgeoning",
    "save_type": "STR",
-   "half_on_save": true
+   "half_on_save": true,
+   "area": {
+    "shape": "wall",
+    "size": 50
+   },
+   "choices": [
+    {
+     "value": "across",
+     "label": "Stands across your line of sight"
+    },
+    {
+     "value": "along",
+     "label": "Runs along your line of sight"
+    }
+   ]
   }
  },
  {

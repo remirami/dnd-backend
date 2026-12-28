@@ -1382,6 +1382,12 @@ def has_active_shield(participant):
 
 
 BUFF_SPELL_RULES = {
+    'mind blank': {
+        'name': 'Mind Blank',
+        'base_level': 8,
+        'requires_concentration': False,
+        'description': 'Immune to psychic damage and to the Charmed condition.',
+    },
     'protection from evil and good': {
         'name': 'Protection from Evil and Good',
         'base_level': 1,

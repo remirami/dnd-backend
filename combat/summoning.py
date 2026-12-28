@@ -99,6 +99,21 @@ SUMMONABLE_SPELLS = {
             } for kind in ('spider', 'centipede', 'wasp')
         },
     },
+    'animate objects': {
+        'spell_type': 'minion',
+        'name': 'Animate Objects',
+        'range': 120,
+        'duration_rounds': 10,
+        'requires_concentration': True,
+        'default_creature': 'small',
+        'is_bonus_action_command': True,  # one Bonus Action commands all of them
+        'choices': {
+            size: {'name': name, 'hp': hp, 'ac': 15, 'speed': 30, 'creature_type': 'construct', 'size': letter}
+            for size, name, hp, letter in (
+                ('small', 'Animated Object', 10, 'M'), ('large', 'Large Animated Object', 20, 'L'),
+                ('huge', 'Huge Animated Object', 40, 'H'))
+        },
+    },
     'find familiar': {
         'spell_type': 'minion',
         'name': 'Find Familiar',
@@ -159,7 +174,7 @@ def get_summon_definition(spell_name: str) -> dict:
     return SUMMONABLE_SPELLS.get(spell_name.strip().lower(), {})
 
 
-def spawn_summon(session, caster, spell_name: str, position_x=None, position_y=None, creature_choice=None, spell_level=None) -> CombatParticipant:
+def spawn_summon(session, caster, spell_name: str, position_x=None, position_y=None, creature_choice=None, spell_level=None, one_of_several=None) -> CombatParticipant:
     """
     Spawns a summoned minion or persistent spell object on the combat grid.
     Registers the entity as a CombatParticipant linked to the caster.
@@ -168,6 +183,8 @@ def spawn_summon(session, caster, spell_name: str, position_x=None, position_y=N
     spell_def = SUMMONABLE_SPELLS.get(clean_name)
     if not spell_def:
         raise ValueError(f"Unknown summoning spell: {spell_name}")
+    if clean_name == 'animate objects' and not one_of_several:
+        return _animate_objects(session, caster, position_x, position_y, creature_choice, spell_level)
 
     spell_type = spell_def['spell_type']
     duration_rounds = spell_def.get('duration_rounds', 10)
@@ -189,6 +206,7 @@ def spawn_summon(session, caster, spell_name: str, position_x=None, position_y=N
 
     # Determine stats and token identity
     attacks = []
+    creature_info = {}
     speed = spell_def.get('speed', 30)
 
     if spell_type == 'spell_object':
@@ -221,6 +239,11 @@ def spawn_summon(session, caster, spell_name: str, position_x=None, position_y=N
         hp, ac = 30 + 10 * upcast_levels, 11 + cast_lvl
         attacks = [{**attacks[0], 'damage': f'1d6+{3 + cast_lvl}'}]
 
+    if one_of_several:
+        token_name = f"{base_name} {one_of_several} ({caster.get_name()})"
+        cast_lvl = int(spell_level or 5)
+        attacks = [_object_slam(caster, creature_info['size'], cast_lvl)]
+
     # Upcasting damage calculations
     damage_formula = spell_def.get('damage_formula', '1d8')
     if clean_name == 'spiritual weapon' and upcast_levels >= 1:
@@ -249,8 +272,13 @@ def spawn_summon(session, caster, spell_name: str, position_x=None, position_y=N
         'damage_formula': damage_formula,
         'damage_type': spell_def.get('damage_type', 'force'),
         'is_bonus_action_command': spell_def.get('is_bonus_action_command', True),
-        'creature_type': spell_def.get('creature_type', 'construct' if spell_type == 'spell_object' else 'beast'),
+        'creature_type': creature_info.get('creature_type') or spell_def.get('creature_type', 'construct' if spell_type == 'spell_object' else 'beast'),
     }
+
+    if creature_info.get('size'):
+        feature_uses['size'] = creature_info['size']
+    if one_of_several:
+        feature_uses['acts_with_summoner'] = True
 
     summon_participant = CombatParticipant.objects.create(
         combat_session=session,
@@ -289,6 +317,91 @@ def spawn_summon(session, caster, spell_name: str, position_x=None, position_y=N
     return summon_participant
 
 
+def _object_slam(caster, size, level):
+    """The attack of an animated object, from its SRD 5.2.1 stat block."""
+    dice = {'M': (1, 4), 'L': (2, 6), 'H': (2, 12)}[size]
+    modifier = _casting_modifier(caster)
+    from combat.spell_attacks import _attack_bonus
+    return {
+        'name': 'Slam', 'bonus': sum(_attack_bonus(caster, 'animate objects')), 'damage_type': 'force', 'range': 5,
+        'damage': f"{dice[0] + max(0, level - 5)}d{dice[1]}+{3 + (modifier if size != 'M' else 0)}"}
+
+
+def _casting_modifier(caster):
+    from combat.srd_casting import spellcasting_modifier
+    return spellcasting_modifier(caster)
+
+
+def _animate_objects(session, caster, x, y, choice, spell_level):
+    """All the objects of one casting. Returns the first."""
+    from combat.spell_walls import free_tile, objects_to_animate
+    size = choice if choice in ('small', 'large', 'huge') else 'small'
+    tiles = {'small': 1, 'large': 2, 'huge': 3}[size]
+    near = (caster.position_x if x is None else int(x), caster.position_y if y is None else int(y))
+    first = None
+    for number in range(1, objects_to_animate(_casting_modifier(caster), size) + 1):
+        place = free_tile(session, *near, tiles)
+        if place is None:
+            break  # the battlefield is full
+        made = spawn_summon(session, caster, 'animate objects', *place, size, spell_level, one_of_several=number)
+        first = first or made
+    return first
+
+
+def _objects_attack(session, caster, target, spell_name, is_dm_override):
+    """Every animated object goes to the target, if it can get there, and slams it."""
+    from combat.lasting_spells import after_move, straight_path
+    from combat.spell_walls import blocked_cells, crosses, free_tile
+    objects = [p for p in session.participants.filter(is_active=True, current_hp__gt=0)
+               if (p.feature_uses or {}).get('spell_name') == spell_name
+               and p.feature_uses.get('summoned_by') == caster.pk]
+    messages, damage, hits, went = [], 0, 0, 0
+    for one in objects:
+        target.refresh_from_db()
+        one.refresh_from_db()
+        if target.current_hp <= 0 or not target.is_active:
+            break
+        if one.is_incapacitated():
+            continue
+        tiles = one.get_size_dimensions()['tiles']
+        if one.get_distance_to(target) > 5:
+            place = _tile_beside(session, one, target, tiles, free_tile)
+            speed = 0 if one.has_condition('restrained') or one.has_condition('grappled') else one.feature_uses['speed']
+            start = (one.position_x, one.position_y)
+            if not place or max(abs(place[0] - start[0]), abs(place[1] - start[1])) > speed or crosses(
+                    blocked_cells(session, one), straight_path(*start, *place), tiles):
+                continue
+            one.position_x, one.position_y = place
+            one.save(update_fields=['position_x', 'position_y'])
+            after_move(session, one, straight_path(*start, *place))
+            one.refresh_from_db()
+            if one.current_hp <= 0:
+                continue
+        result = command_summon_action(session, caster, one, 'attack', target=target, is_dm_override=True)
+        if result.get('success'):
+            went += 1
+            hits += bool(result['hit'])
+            damage += result['damage']
+            messages.append(result['message'])
+    if not went:
+        return {'success': False, 'error': f"No animated object can reach {target.get_name()}."}
+    if not is_dm_override:
+        caster.bonus_action_used = True
+        caster.save(update_fields=['bonus_action_used'])
+    return {'success': True, 'hit': hits > 0, 'damage': damage,
+            'message': f"{hits} of {went} animated objects hit {target.get_name()} for {damage} damage."}
+
+
+def _tile_beside(session, creature, target, tiles, free_tile):
+    """The free place next to the target that is nearest to the creature, or None."""
+    cells = target.get_occupied_cells()
+
+    def is_beside(place):
+        return min(max(abs(place[0] + ox * 5 - x), abs(place[1] + oy * 5 - y))
+                   for ox in range(tiles) for oy in range(tiles) for x, y in cells) == 5
+    return free_tile(session, creature.position_x, creature.position_y, tiles, ignore=creature, only=is_beside)
+
+
 def command_summon_action(session, caster, summon: CombatParticipant, command_type: str, target: CombatParticipant = None, dest_x=None, dest_y=None, attack_index: int = 0, manual_roll=None, is_dm_override: bool = False) -> dict:
     """
     Executes a player command to move, attack, or trigger an ability on a summoned minion or spell object.
@@ -319,6 +432,13 @@ def command_summon_action(session, caster, summon: CombatParticipant, command_ty
 
     clean_cmd = (command_type or '').strip().lower()
     spell_name = feat_uses.get('spell_name', 'Summon')
+    if spell_name == 'Animate Objects' and clean_cmd in ('attack', 'strike') and target and not (
+            is_dm_override and summon.get_distance_to(target) <= 5):
+        return _objects_attack(session, caster, target, spell_name, is_dm_override)
+    if spell_name == 'Animate Objects' and clean_cmd == 'dismiss':
+        from combat.lasting_spells import lose_concentration
+        lose_concentration(caster)
+        return {'success': True, 'message': f"{caster.get_name()} lets go of the animated objects."}
     summon_speed = feat_uses.get('speed', 30)
 
     # 1. DISMISS COMMAND
@@ -394,6 +514,10 @@ def command_summon_action(session, caster, summon: CombatParticipant, command_ty
 
         # Check distance between summon and target
         dist = summon.get_distance_to(target)
+        from combat.spell_walls import barrier_between
+        barrier = barrier_between(summon, target, dist <= 5)
+        if barrier:
+            return {'success': False, 'error': f"{barrier} is between {summon.get_name()} and {target.get_name()}."}
 
         # Spiritual Weapon melee spell attack
         if 'spiritual weapon' in spell_name.lower():

@@ -31,8 +31,8 @@ BOSS_ENCOUNTERS = {
         },
         {
             'name': 'The Green Dragon',
-            'boss_enemy_name': 'Green Dragon',
-            'minions': ['Vine Blight'],
+            'boss_enemy_name': 'Young Green Dragon',
+            'minions': ['Giant Venomous Snake'],
             'flavor_text': 'Poisonous fumes fill the air as a green dragon emerges from the toxic undergrowth.',
             'loot': {
                 'guaranteed_items': ['Dragon Scale Shield'],
@@ -55,8 +55,8 @@ BOSS_ENCOUNTERS = {
             }
         },
         {
-            'name': 'The Blue Dragon Wyrmling',
-            'boss_enemy_name': 'Blue Dragon',
+            'name': 'The Blue Dragon',
+            'boss_enemy_name': 'Young Blue Dragon',
             'minions': ['Kobold Warrior'],
             'flavor_text': 'Lightning crackles across the dunes as a young blue dragon descends from the storm.',
             'loot': {
@@ -117,8 +117,8 @@ BOSS_ENCOUNTERS = {
         },
         {
             'name': 'The Black Dragon',
-            'boss_enemy_name': 'Black Dragon',
-            'minions': ['Lizardfolk'],
+            'boss_enemy_name': 'Young Black Dragon',
+            'minions': ['Crocodile'],
             'flavor_text': 'Acid drips from fanged jaws as a black dragon emerges from the murky depths.',
             'loot': {
                 'guaranteed_items': ['Pestilence Dagger'],
@@ -128,8 +128,8 @@ BOSS_ENCOUNTERS = {
         },
         {
             'name': 'The Hag Coven Leader',
-            'boss_enemy_name': 'Hag',
-            'minions': ['Scarecrow'],
+            'boss_enemy_name': 'Green Hag',
+            'minions': ['Giant Toad'],
             'flavor_text': 'Cackling echoes through the mist. A powerful hag has cursed these lands.',
             'loot': {
                 'guaranteed_items': ['Hag Eye Amulet'],
@@ -167,9 +167,9 @@ BOSS_ENCOUNTERS = {
     'underdark': [
         {
             'name': 'The Mind Tyrant',
-            'boss_enemy_name': 'Mind Flayer',
-            'minions': ['Intellect Devourer'],
-            'flavor_text': 'Psychic whispers assault your mind. An mind flayer reaches out with writhing tentacles.',
+            'boss_enemy_name': 'Aboleth',
+            'minions': ['Grimlock'],
+            'flavor_text': 'Psychic whispers assault your mind. An aboleth reaches out of the black water with writhing tentacles.',
             'loot': {
                 'guaranteed_items': ['Mind Shackle'],
                 'gold': 950,
@@ -177,10 +177,10 @@ BOSS_ENCOUNTERS = {
             }
         },
         {
-            'name': 'The Spectator',
-            'boss_enemy_name': 'Spectator',
-            'minions': ['Gazer'],
-            'flavor_text': 'A lesser beholder hovers in the darkness, its eye stalks tracking your every move.',
+            'name': 'The Stalagmite That Hungers',
+            'boss_enemy_name': 'Roper',
+            'minions': ['Darkmantle'],
+            'flavor_text': 'One of the stalagmites opens a single eye. Sticky tendrils lash out of the darkness.',
             'loot': {
                 'guaranteed_items': ['Tentacle Rod'],
                 'gold': 850,
@@ -188,10 +188,10 @@ BOSS_ENCOUNTERS = {
             }
         },
         {
-            'name': 'The Drow Matron',
-            'boss_enemy_name': 'Drow',
-            'minions': ['Drow', 'Giant Spider'],
-            'flavor_text': 'A drow priestess emerges from the shadows, blessed by the Spider Queen herself.',
+            'name': 'The Web Matron',
+            'boss_enemy_name': 'Drider',
+            'minions': ['Giant Spider', 'Giant Wolf Spider'],
+            'flavor_text': 'Eight legs click across the stone. A drider lowers itself from the web above, spell and bow at the ready.',
             'loot': {
                 'guaranteed_items': ['Shadowsilk Cloak'],
                 'gold': 800,
@@ -228,7 +228,7 @@ BOSS_ENCOUNTERS = {
     'arctic': [
         {
             'name': 'The Frozen Fury',
-            'boss_enemy_name': 'White Dragon',
+            'boss_enemy_name': 'Young White Dragon',
             'minions': ['Ice Mephit', 'Winter Wolf'],
             'flavor_text': 'A white dragon descends from the blizzard, frost crystallizing in its wake.',
             'loot': {
@@ -240,7 +240,7 @@ BOSS_ENCOUNTERS = {
         {
             'name': 'The Frost Giant',
             'boss_enemy_name': 'Frost Giant',
-            'minions': ['Yeti'],
+            'minions': ['Polar Bear'],
             'flavor_text': 'A frost giant bellows a challenge, icicles forming in the air from its frigid breath.',
             'loot': {
                 'guaranteed_items': ['Glacier Shield'],

@@ -8,6 +8,7 @@ import logging
 
 from rest_framework import status
 from rest_framework.decorators import action
+from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
 
 from characters.models import Character
@@ -15,6 +16,15 @@ from combat.access import usable_characters
 from combat.models import CombatParticipant, CombatSession
 
 logger = logging.getLogger('combat')
+
+
+class CSVRenderer(BaseRenderer):
+    """Lets ?format=csv through; the view writes the file itself, so this only sees errors."""
+    media_type = 'text/csv'
+    format = 'csv'
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        return str(data)
 
 
 class CombatPracticeMixin:
@@ -127,7 +137,7 @@ class CombatPracticeMixin:
             ]
         }, status=status.HTTP_201_CREATED)
 
-    @action(detail=True, methods=['get'])
+    @action(detail=True, methods=['get'], renderer_classes=[JSONRenderer, CSVRenderer])
     def export(self, request, pk=None):
         """Export combat log in various formats"""
         session = self.get_object()
@@ -158,7 +168,7 @@ class CombatPracticeMixin:
                     logged_action.round_number,
                     logged_action.turn_number,
                     logged_action.created_at.isoformat(),
-                    logged_action.actor.get_name(),
+                    logged_action.actor.get_name() if logged_action.actor else '',
                     logged_action.get_action_type_display(),
                     logged_action.target.get_name() if logged_action.target else '',
                     'Yes' if logged_action.hit else 'No' if logged_action.hit is not None else '',

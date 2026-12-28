@@ -13,6 +13,7 @@ from rest_framework.response import Response
 
 from bestiary.models import Condition
 from combat import lasting_spells
+from combat.spell_walls import barrier_between, creature_in_the_way
 from combat.monster_spells import counterspell
 from combat.class_resources import by_level
 from combat.condition_effects import auto_apply_condition_from_spell
@@ -551,6 +552,9 @@ class CombatActionMixin:
                 is_melee=is_melee,
                 target_size_tiles=t_tiles,
             )
+            wall = barrier_between(attacker, target, is_melee)
+            if wall:
+                attack_cover = {'has_total_cover': True, 'source': wall}
             if attack_cover.get('has_total_cover'):
                 target_has_full_cover = True
                 target_cover_source = attack_cover.get('source')
@@ -1699,6 +1703,12 @@ class CombatActionMixin:
         if is_srd_spell:
             problem = lasting_spells.cant_cast(
                 session, caster, primary_target, clean_spell_name, repeating, subtle=metamagic == 'subtle')
+            aim_x, aim_y = request.data.get('area_x'), request.data.get('area_y')
+            if not problem and clean_spell_name == 'prismatic wall':
+                if isinstance(aim_x, int) and isinstance(aim_y, int):
+                    problem = creature_in_the_way(session, caster, aim_x, aim_y, spell_choice, 90)
+                else:
+                    problem = "Aim the Prismatic Wall at free tiles on the battlefield."
             if problem:
                 return Response({"error": problem}, status=status.HTTP_400_BAD_REQUEST)
         harmful = rule_def.get('damage') or rule_def.get('save_type')
@@ -1712,7 +1722,12 @@ class CombatActionMixin:
             return Response(
                 {"error": f"{shielded[0].get_name()} is inside a Globe of Invulnerability, which stops this spell."},
                 status=status.HTTP_400_BAD_REQUEST)
-        targets = [t for t in targets if t not in shielded and (t.pk == caster.pk or not lasting_spells.away(t))]
+        walls = {t.pk: barrier_between(caster, t) for t in targets}
+        if targets and all(walls.values()):
+            return Response(
+                {"error": f"{walls[targets[0].pk]} is between {caster.get_name()} and {targets[0].get_name()}."},
+                status=status.HTTP_400_BAD_REQUEST)
+        targets = [t for t in targets if t not in shielded and not walls[t.pk] and (t.pk == caster.pk or not lasting_spells.away(t))]
         primary_target = targets[0] if targets else None
 
         # Deduct Metamagic sorcery points once casting is validated
@@ -2998,7 +3013,7 @@ class CombatActionMixin:
             lasting_spells.start_area(
                 session, caster, spell_name, spell_level, save_dc or caster.get_spell_save_dc() or 13,
                 effect_origin_x, effect_origin_y, targets=[] if waits_in_area else targets,
-                damage_type=spell_damage_type)
+                damage_type=spell_damage_type, choice=spell_choice)
 
         # 5e Summoning & Persistent Minion / Token Spells
         from combat.summoning import is_summoning_spell, spawn_summon
@@ -3009,7 +3024,7 @@ class CombatActionMixin:
             if target_pos_x is None and primary_target and primary_target.id != caster.id:
                 target_pos_x = primary_target.position_x
                 target_pos_y = primary_target.position_y
-            creature_choice = request.data.get('creature_choice')
+            creature_choice = request.data.get('creature_choice') or spell_choice
             summoned_entity = spawn_summon(
                 session=session,
                 caster=caster,
