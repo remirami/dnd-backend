@@ -65,7 +65,7 @@ class CombatSession(models.Model):
         participants = list(self.get_initiative_order())
         if participants and 0 <= self.current_turn_index < len(participants):
             p = participants[self.current_turn_index]
-            if not p.is_dead() and not p.is_spell_object():
+            if not p.is_dead() and not p.acts_with_summoner():
                 return p
         return None
 
@@ -136,7 +136,7 @@ class CombatSession(models.Model):
 
             candidate = participants[self.current_turn_index]
             # Skip dead/defeated participants and persistent spell objects (which act on caster's turn)
-            if candidate.is_dead() or candidate.is_spell_object():
+            if candidate.is_dead() or candidate.acts_with_summoner():
                 continue
             found_active = True
             break
@@ -364,6 +364,92 @@ class CombatSession(models.Model):
         log = self.get_or_create_log()
         return log.calculate_statistics()
 
+    def get_combat_report(self):
+        """Generate a comprehensive combat report"""
+        log = self.get_or_create_log()
+        log.calculate_statistics()
+        
+        participants = self.participants.all()
+        actions = self.actions.all().order_by('round_number', 'turn_number', 'created_at')
+        
+        report = {
+            'session_id': self.id,
+            'encounter': {
+                'name': self.encounter.name,
+                'description': self.encounter.description,
+                'location': self.encounter.location,
+            } if self.encounter else None,  # practice fights and the gauntlet have none
+            'summary': {
+                'status': self.get_status_display(),
+                'rounds': log.total_rounds,
+                'turns': log.total_turns,
+                'duration_seconds': log.duration_seconds,
+                'duration_formatted': self._format_duration(log.duration_seconds),
+                'started_at': self.started_at.isoformat() if self.started_at else None,
+                'ended_at': self.ended_at.isoformat() if self.ended_at else None,
+            },
+            'statistics': {
+                'total_damage_dealt': log.total_damage_dealt,
+                'total_damage_received': log.total_damage_received,
+                'total_healing': log.total_healing,
+                'actions_by_type': log.actions_by_type,
+                'damage_by_type': log.damage_by_type,
+                'spells_cast': log.spells_cast,
+            },
+            'participants': [
+                {
+                    'id': p.id,
+                    'name': p.get_name(),
+                    'type': p.get_participant_type_display(),
+                    'stats': log.participant_stats.get(p.id, {}),
+                }
+                for p in participants
+            ],
+            'outcomes': {
+                'victors': [
+                    {'id': pid, 'name': log.participant_stats.get(pid, {}).get('name', 'Unknown')}
+                    for pid in log.victors
+                ],
+                'casualties': [
+                    {'id': pid, 'name': log.participant_stats.get(pid, {}).get('name', 'Unknown')}
+                    for pid in log.casualties
+                ],
+            },
+            'timeline': [
+                {
+                    'round': action.round_number,
+                    'turn': action.turn_number,
+                    'timestamp': action.created_at.isoformat(),
+                    'actor': action.actor.get_name(),
+                    'action_type': action.get_action_type_display(),
+                    'target': action.target.get_name() if action.target else None,
+                    'details': {
+                        'attack_name': action.attack_name,
+                        'hit': action.hit,
+                        'damage': action.damage_amount,
+                        'critical': action.critical,
+                        'description': action.description,
+                    }
+                }
+                for action in actions
+            ],
+        }
+        
+        return report
+
+    def _format_duration(self, seconds):
+        """Format duration in human-readable format"""
+        if seconds < 60:
+            return f"{seconds} seconds"
+        elif seconds < 3600:
+            minutes = seconds // 60
+            secs = seconds % 60
+            return f"{minutes}m {secs}s"
+        else:
+            hours = seconds // 3600
+            minutes = (seconds % 3600) // 60
+            return f"{hours}h {minutes}m"
+
 
 class EnvironmentalEffect(models.Model):
     """Environmental effects applied to a combat session"""
@@ -429,6 +515,9 @@ class EnvironmentalEffect(models.Model):
         ('ice_wall', 'Wall of Ice'),
         ('globe', 'Globe of Invulnerability'),
         ('bead', 'Glowing Bead'),
+        ('force_wall', 'Wall of Force'),
+        ('prismatic', 'Prismatic Wall'),
+        ('shell', 'Antilife Shell'),
     ]
     
     combat_session = models.ForeignKey('CombatSession', on_delete=models.CASCADE, related_name='environmental_effects')
@@ -557,93 +646,6 @@ class ParticipantPosition(models.Model):
             'action_id': opportunity_attack.id,
             'message': f"{attacker.get_name()} makes an opportunity attack against {target.get_name()}"
         }
-    
-
-    def get_combat_report(self):
-        """Generate a comprehensive combat report"""
-        log = self.get_or_create_log()
-        log.calculate_statistics()
-        
-        participants = self.participants.all()
-        actions = self.actions.all().order_by('round_number', 'turn_number', 'created_at')
-        
-        report = {
-            'session_id': self.id,
-            'encounter': {
-                'name': self.encounter.name,
-                'description': self.encounter.description,
-                'location': self.encounter.location,
-            },
-            'summary': {
-                'status': self.get_status_display(),
-                'rounds': log.total_rounds,
-                'turns': log.total_turns,
-                'duration_seconds': log.duration_seconds,
-                'duration_formatted': self._format_duration(log.duration_seconds),
-                'started_at': self.started_at.isoformat() if self.started_at else None,
-                'ended_at': self.ended_at.isoformat() if self.ended_at else None,
-            },
-            'statistics': {
-                'total_damage_dealt': log.total_damage_dealt,
-                'total_damage_received': log.total_damage_received,
-                'total_healing': log.total_healing,
-                'actions_by_type': log.actions_by_type,
-                'damage_by_type': log.damage_by_type,
-                'spells_cast': log.spells_cast,
-            },
-            'participants': [
-                {
-                    'id': p.id,
-                    'name': p.get_name(),
-                    'type': p.get_participant_type_display(),
-                    'stats': log.participant_stats.get(p.id, {}),
-                }
-                for p in participants
-            ],
-            'outcomes': {
-                'victors': [
-                    {'id': pid, 'name': log.participant_stats.get(pid, {}).get('name', 'Unknown')}
-                    for pid in log.victors
-                ],
-                'casualties': [
-                    {'id': pid, 'name': log.participant_stats.get(pid, {}).get('name', 'Unknown')}
-                    for pid in log.casualties
-                ],
-            },
-            'timeline': [
-                {
-                    'round': action.round_number,
-                    'turn': action.turn_number,
-                    'timestamp': action.created_at.isoformat(),
-                    'actor': action.actor.get_name(),
-                    'action_type': action.get_action_type_display(),
-                    'target': action.target.get_name() if action.target else None,
-                    'details': {
-                        'attack_name': action.attack_name,
-                        'hit': action.hit,
-                        'damage': action.damage_amount,
-                        'critical': action.critical,
-                        'description': action.description,
-                    }
-                }
-                for action in actions
-            ],
-        }
-        
-        return report
-    
-    def _format_duration(self, seconds):
-        """Format duration in human-readable format"""
-        if seconds < 60:
-            return f"{seconds} seconds"
-        elif seconds < 3600:
-            minutes = seconds // 60
-            secs = seconds % 60
-            return f"{minutes}m {secs}s"
-        else:
-            hours = seconds // 3600
-            minutes = (seconds % 3600) // 60
-            return f"{hours}h {minutes}m"
 
 
 class CombatParticipant(models.Model):
@@ -2130,15 +2132,15 @@ class CombatParticipant(models.Model):
                     'actual_damage': actual_damage,
                 }
         
-        if dtype_name == 'thunder':
-            from combat.lasting_spells import is_silenced
-            if is_silenced(self):
-                return 0, {
-                    'type': 'immunity', 'source': 'Silence', 'damage_type': dtype_name,
-                    'original_damage': amount, 'actual_damage': 0}
+        from combat.lasting_spells import protection_from
+        spell = protection_from(self, dtype_name)
+        if spell and spell[0] == 'immunity':
+            return 0, {
+                'type': 'immunity', 'source': spell[1], 'damage_type': dtype_name,
+                'original_damage': amount, 'actual_damage': 0}
 
         from combat.srd_class_features import resists
-        feature = resists(self, dtype_name) if not was_resisted else None
+        feature = (resists(self, dtype_name) or (spell and spell[1])) if not was_resisted else None
         if feature:
             actual_damage = amount // 2
             was_resisted = True
@@ -2695,7 +2697,7 @@ class CombatParticipant(models.Model):
             return (enemy.creature_type or '').lower()
         if self.character:
             return 'humanoid'
-        return ''
+        return (self.feature_uses or {}).get('creature_type') or ''  # of a summoned creature
 
     def is_undead(self):
         """Check if participant is undead"""
@@ -2970,7 +2972,7 @@ class CombatParticipant(models.Model):
         if enemy and hasattr(enemy, 'size') and enemy.size:
             size_raw = str(enemy.size).strip().upper()
             return size_raw[:1]
-        return 'M'
+        return (self.feature_uses or {}).get('size') or 'M'  # of a summoned creature
 
     def get_size_dimensions(self):
         """Return dict with tile count, width/height in feet, and display name."""
@@ -3115,6 +3117,10 @@ class CombatParticipant(models.Model):
     def is_summon(self):
         """Check if this participant is a summoned minion or persistent spell object."""
         return bool((self.feature_uses or {}).get('is_summon', False))
+
+    def acts_with_summoner(self):
+        """Whether it has no turn of its own, but acts on its summoner's."""
+        return self.is_spell_object() or bool((self.feature_uses or {}).get('acts_with_summoner'))
 
     def is_spell_object(self):
         """Check if this participant is an intangible spell object (e.g. Spiritual Weapon, Flaming Sphere)."""

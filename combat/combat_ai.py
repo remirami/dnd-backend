@@ -10,7 +10,7 @@ Resolves an enemy's turn by:
 import random
 import re
 
-from combat import monster_spells
+from combat import monster_spells, spell_walls
 from combat.utils import roll_d20
 
 
@@ -1007,6 +1007,8 @@ def _check_action_range(attacker, target, action_obj, default_reach=5):
     
     dist = attacker.get_distance_to(target)
     normal_r, max_r, is_melee = _parse_action_range(action_obj, default_reach=default_reach)
+    if getattr(attacker, 'combat_session_id', None) and spell_walls.barrier_between(attacker, target, is_melee and dist <= 5):
+        return False, False, dist, max_r
     thrown = re.search(r'reach.*range (\d+)(?:/(\d+))?', getattr(action_obj, 'reach_or_range', '') or '')
     if thrown and dist > max_r:
         normal_r = int(thrown.group(1))
@@ -1675,6 +1677,7 @@ def _execute_ai_movement(session, participant, target, attack=None, preferred_mo
 
     # Get occupied positions of other living combatants and blocking obstacles
     from combat.battlefield import is_tile_solid
+    from combat.lasting_spells import after_move, straight_path
     mover_tiles = participant.get_size_dimensions()['tiles'] if hasattr(participant, 'get_size_dimensions') else 1
 
     occupied = set()
@@ -1688,6 +1691,7 @@ def _execute_ai_movement(session, participant, target, attack=None, preferred_mo
     best_dist_to_target = cur_dist
     best_step_cost = 999
 
+    walls = spell_walls.blocked_cells(session, participant)
     max_steps = min(8, movement_remaining // 5)
     for dx in range(-max_steps, max_steps + 1):
         for dy in range(-max_steps, max_steps + 1):
@@ -1716,9 +1720,9 @@ def _execute_ai_movement(session, participant, target, attack=None, preferred_mo
                 if not footprint_valid:
                     break
 
-            if not footprint_valid:
+            if not footprint_valid or spell_walls.crosses(
+                    walls, straight_path(cur_x, cur_y, cand_x, cand_y), mover_tiles):
                 continue
-
 
             dist_to_target = max(abs(cand_x - tgt_x), abs(cand_y - tgt_y))
 
@@ -1754,7 +1758,6 @@ def _execute_ai_movement(session, participant, target, attack=None, preferred_mo
         if hasattr(session, 'clean_grapple_states'):
             session.clean_grapple_states()
 
-        from combat.lasting_spells import after_move, straight_path
         after_move(session, participant, straight_path(old_x, old_y, *best_tile))
 
         move_desc = (

@@ -7,7 +7,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from bestiary.models import Enemy, EnemyStats
-from campaigns.boss_encounters import get_all_bosses_for_biome, get_random_boss_for_biome
+from campaigns.boss_encounters import BOSS_ENCOUNTERS, get_all_bosses_for_biome, get_random_boss_for_biome
 from campaigns.models import Campaign
 from campaigns.services.campaign_generator import CampaignGenerator
 from encounters.models import EncounterTheme, EnemyThemeAssociation
@@ -219,3 +219,16 @@ class CampaignAPITests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         campaign = Campaign.objects.get(id=response.data['campaign']['id'])
         self.assertEqual(campaign.name, 'My Custom Gauntlet')
+
+
+class BossNamesTests(TestCase):
+    def test_every_boss_and_minion_is_an_srd_monster(self):
+        import json
+        from pathlib import Path
+
+        import bestiary
+        data = Path(bestiary.__file__).parent / 'data' / 'srd_5_2_monsters.json'
+        official = {monster['name'] for monster in json.loads(data.read_text(encoding='utf-8'))}
+        used = {name for bosses in BOSS_ENCOUNTERS.values() for boss in bosses
+                for name in (boss['boss_enemy_name'], *boss['minions'])}
+        self.assertEqual(used - official, set())
