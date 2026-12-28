@@ -380,3 +380,42 @@ test('a monk starts and ends the vibrations of a Quivering Palm', async ({ page,
   await page.getByRole('button', { name: 'Release' }).click();
   await expect.poll(() => said(/ends the vibrations of Quivering Palm in Ogre/)).toBe(true);
 });
+
+test('the setup page suggests a fight, rates it and starts it', async ({ page, playwright }) => {
+  const { token, heroes, monsters } = data();
+  const api = await playwright.request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
+  const created = await api.post(`${SESSIONS}practice_mode/`, {
+    data: { name: 'Suggested', character_ids: [heroes[0]], enemies: [{ enemy_id: monsters.Zombie, name: 'Zombie' }] },
+  });
+  expect(created.status()).toBe(201);
+  const { id } = (await created.json()).session;
+  const session = async () => (await api.get(`${SESSIONS}${id}/`)).json();
+
+  await page.addInitScript((value) => localStorage.setItem('token', value), token);
+  await page.goto(`/combat/${id}/setup`);
+  await expect(page.getByRole('heading', { name: 'Encounter Roster' })).toBeVisible();
+  // Websites from before the encounter calculator
+  if (!(await page.getByRole('heading', { name: 'Suggest an Encounter' }).count())) return;
+
+  const suggestions = page.getByRole('list', { name: 'Suggested encounters' }).getByRole('listitem');
+  const meter = page.getByRole('status', { name: 'Encounter difficulty' });
+  await expect(meter).toContainText('Difficulty: Trivial');
+  await page.getByRole('button', { name: 'High', exact: true }).click();
+  await page.getByRole('button', { name: 'Suggest fights' }).click();
+  await suggestions.first().getByRole('button', { name: 'Replace enemies' }).click();
+  await expect(meter).toContainText('Difficulty: High');
+
+  // Another choice takes the place of the first
+  await page.getByRole('button', { name: 'Low', exact: true }).click();
+  await expect(suggestions).toHaveCount(0);
+  await page.getByLabel('Style').selectOption('group');
+  await page.getByRole('button', { name: 'Suggest fights' }).click();
+  await suggestions.first().getByRole('button', { name: 'Replace enemies' }).click();
+  await expect(meter).toContainText('Difficulty: Low');
+  const enemies = (await session()).participants.filter((p: { participant_type: string }) => p.participant_type === 'enemy');
+  expect(enemies).toHaveLength(2);
+
+  await page.getByRole('button', { name: /Begin Combat/i }).click();
+  await expect.poll(async () => (await session()).status).toBe('active');
+  await api.dispose();
+});

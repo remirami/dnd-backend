@@ -1,7 +1,10 @@
 # encounters/serializers.py
 from rest_framework import serializers
 
+from bestiary.models import Enemy
+
 from .models import BiomeEncounterWeight, Encounter, EncounterEnemy, EncounterTheme, EnemyThemeAssociation
+from .services.encounter_calculator import DIFFICULTIES, STYLES
 
 
 class EncounterEnemySerializer(serializers.ModelSerializer):
@@ -111,3 +114,20 @@ class EncounterSerializer(serializers.ModelSerializer):
                 EncounterEnemy.objects.create(encounter=instance, **enemy_data)
 
         return instance
+
+
+class PartySerializer(serializers.Serializer):
+    """The level of each hero."""
+    party = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=20), min_length=1, max_length=10)
+
+
+class SuggestSerializer(PartySerializer):
+    difficulty = serializers.ChoiceField(choices=DIFFICULTIES, default='moderate')
+    style = serializers.ChoiceField(choices=list(STYLES), default='', allow_blank=True)
+    creature_type = serializers.ChoiceField(choices=Enemy.CREATURE_TYPE_CHOICES, default='', allow_blank=True)
+
+
+class RateSerializer(PartySerializer):
+    challenge_ratings = serializers.ListField(
+        child=serializers.CharField(max_length=10, allow_blank=True), max_length=50)

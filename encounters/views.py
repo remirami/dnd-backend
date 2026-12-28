@@ -5,8 +5,14 @@ from rest_framework.response import Response
 from core.permissions import OwnedParentMixin
 
 from .models import BiomeEncounterWeight, Encounter, EncounterEnemy, EncounterTheme
-from .serializers import EncounterEnemySerializer, EncounterSerializer, EncounterThemeSerializer
-from .services import BiomeEncounterGenerator, EncounterGenerator
+from .serializers import (
+    EncounterEnemySerializer,
+    EncounterSerializer,
+    EncounterThemeSerializer,
+    RateSerializer,
+    SuggestSerializer,
+)
+from .services import BiomeEncounterGenerator, EncounterGenerator, encounter_calculator
 
 
 class EncounterViewSet(viewsets.ModelViewSet):
@@ -23,6 +29,39 @@ class EncounterViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
+
+    @action(detail=False, methods=['post'])
+    def suggest(self, request):
+        """
+        Suggest monsters for a party by the SRD 5.2 XP budgets. Nothing is saved.
+
+        POST /api/encounters/suggest/
+        {"party": [5, 5, 3], "difficulty": "moderate", "style": "boss", "creature_type": "undead"}
+
+        party holds one level per hero. style and creature_type are optional.
+        """
+        choices = SuggestSerializer(data=request.data)
+        choices.is_valid(raise_exception=True)
+        wanted = choices.validated_data
+        party = wanted['party']
+        return Response({
+            'budgets': encounter_calculator.budgets(party),
+            'suggestions': encounter_calculator.suggest(
+                party, wanted['difficulty'], wanted['style'] or None, wanted['creature_type'] or None),
+        })
+
+    @action(detail=False, methods=['post'])
+    def rate(self, request):
+        """
+        How hard a fight is by the SRD 5.2 XP budgets.
+
+        POST /api/encounters/rate/
+        {"party": [5, 5, 3], "challenge_ratings": ["2", "1/4", "1/4"]}
+        """
+        fight = RateSerializer(data=request.data)
+        fight.is_valid(raise_exception=True)
+        return Response(encounter_calculator.rate(
+            fight.validated_data['party'], fight.validated_data['challenge_ratings']))
 
     @action(detail=False, methods=['post'], url_path='generate')
     def generate_encounter(self, request):
