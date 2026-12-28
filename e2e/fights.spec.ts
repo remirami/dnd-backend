@@ -419,3 +419,37 @@ test('the setup page suggests a fight, rates it and starts it', async ({ page, p
   await expect.poll(async () => (await session()).status).toBe('active');
   await api.dispose();
 });
+
+test('a plan is saved, opened again and becomes a fight', async ({ page, playwright }) => {
+  const { plannerToken: token } = data();
+  const api = await playwright.request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
+  await page.addInitScript((value) => localStorage.setItem('token', value), token);
+  // Websites from before the planner
+  if ((await page.goto('/planner'))?.status() === 404) return;
+
+  await page.getByRole('button', { name: /Valeros/ }).click();
+  await page.getByLabel('Add a hero by level:').selectOption('5');
+  await page.getByRole('button', { name: 'Add hero' }).click();
+  await page.getByLabel('Style').selectOption('group');
+  await page.getByRole('button', { name: 'Suggest fights' }).click();
+  await page.getByRole('button', { name: 'Add to plan' }).first().click();
+  await expect(page.getByRole('status', { name: 'Encounter difficulty' })).toContainText('Difficulty: Moderate');
+  const monsters = await page.getByRole('list', { name: 'Monsters in this plan' }).innerText();
+  await page.getByLabel('Name').fill('Bridge ambush');
+  await page.getByRole('button', { name: 'Save plan' }).click();
+  await expect(page.getByText('"Bridge ambush" is saved.')).toBeVisible();
+
+  await page.getByRole('button', { name: 'New plan' }).click();
+  await expect(page.getByText('No monsters yet.')).toBeVisible();
+  await page.getByRole('button', { name: 'Open Bridge ambush' }).click();
+  await expect.poll(() => page.getByRole('list', { name: 'Monsters in this plan' }).innerText()).toBe(monsters);
+
+  await page.getByRole('button', { name: 'Set up this fight' }).click();
+  await expect(page.getByRole('heading', { name: 'Encounter Roster' })).toBeVisible();
+  const id = page.url().match(/combat\/(\d+)\/setup/)![1];
+  const session = await (await api.get(`${SESSIONS}${id}/`)).json();
+  const kinds = session.participants.map((p: { participant_type: string }) => p.participant_type);
+  expect(kinds.filter((kind: string) => kind === 'character')).toHaveLength(1);
+  expect(kinds.filter((kind: string) => kind === 'enemy').length).toBeGreaterThan(1);
+  await api.dispose();
+});

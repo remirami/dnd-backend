@@ -107,7 +107,13 @@ shortsword = Weapon.objects.create(
     category=ItemCategory.objects.get_or_create(name='Weapon')[0])
 CharacterItem.objects.create(character=rogue, item=shortsword, is_equipped=True, equipment_slot='main_hand')
 
+# Has no other fights, which could reach the limit when a plan becomes a fight
+planner = User.objects.create_user('planner', password='planner-password')
+planned_hero = Character.objects.create(user=planner, name='Valeros', level=5, character_class=wizard, race=human)
+CharacterStats.objects.create(character=planned_hero, hit_points=30, max_hit_points=30, armor_class=12)
+
 (HERE / '.data.json').write_text(json.dumps({
+    'plannerToken': str(RefreshToken.for_user(planner).access_token),
     'token': str(RefreshToken.for_user(user).access_token),
     'heroes': heroes,
     'caster': caster.pk,
