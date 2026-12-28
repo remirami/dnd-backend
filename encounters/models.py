@@ -251,3 +251,34 @@ class EncounterEnemy(models.Model):
         if self.current_hp > 0:
             self.is_alive = True
         self.save()
+
+class EncounterPlan(models.Model):
+    """A fight that a player prepares on the planner page. Only that player sees it."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='encounter_plans')
+    name = models.CharField(max_length=100)
+    notes = models.TextField(blank=True)
+    heroes = models.ManyToManyField('characters.Character', blank=True, related_name='encounter_plans')
+    extra_levels = models.JSONField(
+        default=list, blank=True, help_text="Levels of heroes that aren't saved characters, such as [5, 5, 3]")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at', '-id']
+
+    def __str__(self):
+        return self.name
+
+
+class PlannedMonster(models.Model):
+    """How many of one kind of monster a plan has."""
+    plan = models.ForeignKey(EncounterPlan, on_delete=models.CASCADE, related_name='monsters')
+    enemy = models.ForeignKey(Enemy, on_delete=models.CASCADE, related_name='+')
+    count = models.PositiveSmallIntegerField(default=1)
+
+    class Meta:
+        ordering = ['id']
+        constraints = [models.UniqueConstraint(fields=['plan', 'enemy'], name='one_row_per_planned_monster')]
+
+    def __str__(self):
+        return f"{self.count} × {self.enemy.name}"

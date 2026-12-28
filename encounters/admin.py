@@ -4,8 +4,10 @@ from .models import (
     BiomeEncounterWeight,
     Encounter,
     EncounterEnemy,
+    EncounterPlan,
     EncounterTheme,
     EnemyThemeAssociation,
+    PlannedMonster,
     ThemeIncompatibility,
 )
 
@@ -54,3 +56,17 @@ class BiomeEncounterWeightAdmin(admin.ModelAdmin):
 class ThemeIncompatibilityAdmin(admin.ModelAdmin):
     list_display = ('theme1', 'theme2', 'allow_chaotic')
     list_filter = ('allow_chaotic',)
+
+
+class PlannedMonsterInline(admin.TabularInline):
+    model = PlannedMonster
+    raw_id_fields = ('enemy',)
+    extra = 0
+
+
+@admin.register(EncounterPlan)
+class EncounterPlanAdmin(admin.ModelAdmin):
+    inlines = [PlannedMonsterInline]
+    list_display = ('name', 'user', 'updated_at')
+    raw_id_fields = ('user', 'heroes')
+    search_fields = ('name', 'user__username')

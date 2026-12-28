@@ -31,6 +31,7 @@ from characters.views import (
     CharacterViewSet,
 )
 from combat.views import CombatActionViewSet, CombatLogViewSet, CombatParticipantViewSet, CombatSessionViewSet
+from encounters.plan_views import EncounterPlanViewSet
 from encounters.views import EncounterEnemyViewSet, EncounterThemeViewSet, EncounterViewSet
 from items.views import (
     ArmorViewSet,
@@ -51,6 +52,7 @@ router.register(r'enemies', EnemyViewSet, basename='enemy')
 router.register(r'languages', LanguageViewSet, basename='language')
 # Encounter system routes
 router.register(r'encounters', EncounterViewSet, basename='encounter')
+router.register(r'encounter-plans', EncounterPlanViewSet, basename='encounter-plan')
 router.register(r'encounter-enemies', EncounterEnemyViewSet, basename='encounter-enemy')
 router.register(r'encounter-themes', EncounterThemeViewSet, basename='encounter-theme')
 # Character management routes

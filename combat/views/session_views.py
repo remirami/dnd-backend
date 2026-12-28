@@ -17,6 +17,13 @@ from bestiary.models import Enemy
 from characters.models import Character
 from combat.access import sessions_for, usable_characters
 from combat.models import CombatParticipant, CombatSession
+from combat.roster import (
+    MAX_ENEMY_PARTICIPANTS,
+    MAX_PARTY_PARTICIPANTS,
+    MAX_TOTAL_PARTICIPANTS,
+    add_hero,
+    add_monsters,
+)
 from combat.serializers import (
     CombatParticipantSerializer,
     CombatSessionListSerializer,
@@ -34,12 +41,6 @@ from .reaction_views import CombatReactionMixin
 
 # Combat logging
 logger = logging.getLogger('combat')
-
-
-# Hard limits for combat participants (Option 1: Balanced Tabletop Limits)
-MAX_TOTAL_PARTICIPANTS = 16
-MAX_PARTY_PARTICIPANTS = 6
-MAX_ENEMY_PARTICIPANTS = 10
 
 
 class CombatSessionViewSet(
@@ -297,16 +298,7 @@ class CombatSessionViewSet(
                     status=status.HTTP_400_BAD_REQUEST
                 )
             
-            stats = character.stats
-            participant = CombatParticipant.objects.create(
-                combat_session=session,
-                participant_type='character',
-                character=character,
-                initiative=0,
-                current_hp=stats.hit_points,
-                max_hp=stats.max_hit_points,
-                armor_class=stats.armor_class
-            )
+            participant = add_hero(session, character)
             session.participants.add(participant)
             
             serializer = CombatParticipantSerializer(participant)
@@ -454,14 +446,7 @@ class CombatSessionViewSet(
 
         with transaction.atomic():
             session.participants.filter(participant_type='enemy').delete()
-            for pk, count in wanted:
-                enemy = found[pk]
-                for number in range(1, count + 1):
-                    CombatParticipant.objects.create(
-                        combat_session=session, participant_type='enemy', initiative=0,
-                        name=f'{enemy.name} {number}' if count > 1 else enemy.name,
-                        current_hp=enemy.stats.hit_points, max_hp=enemy.stats.hit_points,
-                        armor_class=enemy.stats.armor_class)
+            add_monsters(session, [(found[pk], count) for pk, count in wanted])
         return Response({"session": self.get_fresh_serialized_session(session)})
 
     @action(detail=True, methods=['post'])
