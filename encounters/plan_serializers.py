@@ -8,6 +8,9 @@ from combat.roster import MAX_ENEMY_PARTICIPANTS, MAX_PARTY_PARTICIPANTS
 
 from .models import EncounterPlan, PlannedMonster
 from .services import encounter_calculator
+from .services.combatants import CLASSES
+
+DEFAULT_CLASS = 'fighter'
 
 
 class OwnCharacters(serializers.PrimaryKeyRelatedField):
@@ -47,16 +50,42 @@ class FightSerializer(serializers.Serializer):
         return list(counts.items())
 
 
-class EncounterPlanSerializer(FightSerializer, serializers.ModelSerializer):
-    notes = serializers.CharField(max_length=2000, allow_blank=True, required=False)
+class PlannedFightSerializer(FightSerializer):
+    """A fight whose party may also have heroes that are only a class and a level."""
     extra_levels = serializers.ListField(
         child=serializers.IntegerField(min_value=1, max_value=20), max_length=MAX_PARTY_PARTICIPANTS, required=False)
+    extra_classes = serializers.ListField(
+        child=serializers.ChoiceField(CLASSES), max_length=MAX_PARTY_PARTICIPANTS, required=False)
+
+    def validate(self, data):
+        plan = self.instance
+        heroes = len(data['heroes']) if 'heroes' in data else plan.heroes.count() if plan else 0
+        extra = data.get('extra_levels', plan.extra_levels if plan else [])
+        if heroes + len(extra) > MAX_PARTY_PARTICIPANTS:
+            raise serializers.ValidationError({'heroes': f'A party has at most {MAX_PARTY_PARTICIPANTS} heroes.'})
+        # One class for each level, also if only one of the two was sent
+        classes = data.get('extra_classes', plan.extra_classes if plan else [])
+        data['extra_levels'] = extra
+        data['extra_classes'] = [*classes, *[DEFAULT_CLASS] * len(extra)][:len(extra)]
+        return data
+
+
+class EncounterPlanSerializer(PlannedFightSerializer, serializers.ModelSerializer):
+    notes = serializers.CharField(max_length=2000, allow_blank=True, required=False)
     party = serializers.SerializerMethodField(help_text='The level of each hero')
     difficulty = serializers.SerializerMethodField()
 
     class Meta:
         model = EncounterPlan
-        fields = ['id', 'name', 'notes', 'heroes', 'extra_levels', 'monsters', 'party', 'difficulty', 'updated_at']
+        fields = ['id', 'name', 'notes', 'heroes', 'extra_levels', 'extra_classes', 'monsters', 'party', 'difficulty',
+                  'updated_at']
+
+    def to_representation(self, plan):
+        data = super().to_representation(plan)
+        # Plans from before heroes had a class
+        extra = len(data['extra_levels'])
+        data['extra_classes'] = [*data['extra_classes'], *[DEFAULT_CLASS] * extra][:extra]
+        return data
 
     def get_party(self, plan):
         # total_level: the sum of a multiclass hero's levels, which the view looks up
@@ -66,14 +95,6 @@ class EncounterPlanSerializer(FightSerializer, serializers.ModelSerializer):
         party = self.get_party(plan)
         ratings = [m.enemy.challenge_rating for m in plan.monsters.all() for _ in range(m.count)]
         return encounter_calculator.rate(party, ratings)['difficulty'] if party and ratings else None
-
-    def validate(self, data):
-        plan = self.instance
-        heroes = len(data['heroes']) if 'heroes' in data else plan.heroes.count() if plan else 0
-        extra = data.get('extra_levels', plan.extra_levels if plan else [])
-        if heroes + len(extra) > MAX_PARTY_PARTICIPANTS:
-            raise serializers.ValidationError({'heroes': f'A party has at most {MAX_PARTY_PARTICIPANTS} heroes.'})
-        return data
 
     @transaction.atomic
     def create(self, data):

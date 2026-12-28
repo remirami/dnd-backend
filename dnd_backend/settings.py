@@ -174,6 +174,7 @@ REST_FRAMEWORK = {
         'spells': '200/hour',        # Spell lookups: 200 per hour
         'character': '500/hour',     # Character operations: 500 per hour
         'campaign': '200/hour',      # Campaign operations: 200 per hour
+        'simulate': '20/minute',     # Fight simulations: each takes up to a few seconds
         'login': '5/minute',         # Login brute-force protection
         'password_reset': '5/minute',# Password reset abuse protection
     },

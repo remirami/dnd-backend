@@ -12,7 +12,8 @@ from combat.roster import add_hero, add_monsters
 from combat.utils import enforce_user_combat_limits
 
 from .models import EncounterPlan, PlannedMonster
-from .plan_serializers import EncounterPlanSerializer, FightSerializer
+from .plan_serializers import EncounterPlanSerializer, FightSerializer, PlannedFightSerializer
+from .services.fight_report import simulate
 
 MAX_PLANS_PER_USER = 50
 
@@ -22,6 +23,7 @@ class EncounterPlanViewSet(viewsets.ModelViewSet):
     serializer_class = EncounterPlanSerializer
     permission_classes = [permissions.IsAuthenticated]
     pagination_class = None  # There are at most MAX_PLANS_PER_USER
+    throttle_scope = None  # Only simulating has a limit of its own
 
     def get_queryset(self):
         return EncounterPlan.objects.filter(user=self.request.user).prefetch_related(
@@ -70,3 +72,23 @@ class EncounterPlanViewSet(viewsets.ModelViewSet):
                 add_hero(session, hero)
             add_monsters(session, monsters)
         return Response({'session_id': session.pk}, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=['post'], url_path='simulate', throttle_scope='simulate')
+    def simulate_fight(self, request):
+        """
+        Play a fight many times with simplified rules. Nothing is saved.
+
+        POST /api/encounter-plans/simulate/
+        {"heroes": [3], "extra_levels": [5], "extra_classes": ["cleric"], "monsters": [{"enemy_id": 12, "count": 3}]}
+
+        Returns how often the party wins, what each hero and kind of monster does, and remarks on why.
+        """
+        fight = PlannedFightSerializer(data=request.data, context=self.get_serializer_context())
+        fight.is_valid(raise_exception=True)
+        data = fight.validated_data
+        heroes, extra = data.get('heroes', []), list(zip(data['extra_classes'], data['extra_levels']))
+        if not heroes and not extra:
+            raise ValidationError({'heroes': 'Add at least one hero.'})
+        if not data.get('monsters'):
+            raise ValidationError({'monsters': 'Pick at least one monster.'})
+        return Response(simulate(heroes, extra, data['monsters']))

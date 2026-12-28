@@ -16,6 +16,7 @@ django.setup()
 
 from django.contrib.auth.models import User  # noqa: E402
 from django.core.management import call_command  # noqa: E402
+from django.db.backends.sqlite3.base import DatabaseWrapper  # noqa: E402
 from rest_framework_simplejwt.tokens import RefreshToken  # noqa: E402
 
 from bestiary.models import Enemy  # noqa: E402
@@ -32,6 +33,10 @@ from characters.models import (  # noqa: E402
 )
 from items.models import DamageType, ItemCategory, Weapon  # noqa: E402
 from spells.models import Spell  # noqa: E402
+
+# Fights save at the same time. SQLite refuses a transaction that reads first and then has to wait to write,
+# so have each one wait from the start. The live site's PostgreSQL has no such problem.
+DatabaseWrapper._start_transaction_under_autocommit = lambda self: self.cursor().execute('BEGIN IMMEDIATE')
 
 HEROES = 8  # one for each fight, so that the fights can't affect each other
 

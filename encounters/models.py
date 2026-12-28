@@ -260,6 +260,8 @@ class EncounterPlan(models.Model):
     heroes = models.ManyToManyField('characters.Character', blank=True, related_name='encounter_plans')
     extra_levels = models.JSONField(
         default=list, blank=True, help_text="Levels of heroes that aren't saved characters, such as [5, 5, 3]")
+    extra_classes = models.JSONField(
+        default=list, blank=True, help_text="The class of each of those heroes, such as ['wizard', 'cleric', 'rogue']")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
