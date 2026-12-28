@@ -854,6 +854,8 @@ class MonsterActionsCombatTests(TestCase):
         )
         self.char_participant.position_x = 0
         self.char_participant.position_y = 0
+        # Enough hit points to be worth a spell in round 2: it would finish a dying hero with its dagger
+        self.char_participant.current_hp = self.char_participant.max_hp = 300
         self.char_participant.save()
 
         # Its ally is out of the way of a Fireball
