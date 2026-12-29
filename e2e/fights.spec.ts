@@ -444,6 +444,17 @@ test('a plan is saved, opened again and becomes a fight', async ({ page, playwri
   await page.getByRole('button', { name: 'Open Bridge ambush' }).click();
   await expect.poll(() => page.getByRole('list', { name: 'Monsters in this plan' }).innerText()).toBe(monsters);
 
+  // Websites from before the simulation don't have the button
+  const simulate = page.getByRole('button', { name: 'Simulate this fight' });
+  if (await simulate.count()) {
+    await simulate.click();
+    const result = page.getByRole('region', { name: 'Fight simulation' });
+    await expect(result).toContainText(/The party wins about \d+% of the time/);
+    const heroes = result.getByRole('table', { name: 'Heroes', exact: true });
+    await expect(heroes.getByRole('row', { name: /Valeros/ })).toBeVisible();
+    await expect(heroes.getByRole('row', { name: /Fighter/ })).toBeVisible();
+  }
+
   await page.getByRole('button', { name: 'Set up this fight' }).click();
   await expect(page.getByRole('heading', { name: 'Encounter Roster' })).toBeVisible();
   const id = page.url().match(/combat\/(\d+)\/setup/)![1];
