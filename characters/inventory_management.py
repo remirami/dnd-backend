@@ -375,7 +375,8 @@ def unequip_item(character, char_item_or_item):
         ).exclude(id=ci.id).first()
         if existing:
             existing.quantity += total_qty
-            existing.save(update_fields=['quantity'])
+            existing.chosen_type = existing.chosen_type or ci.chosen_type
+            existing.save(update_fields=['quantity', 'chosen_type'])
             ci.delete()
         else:
             ci.quantity = total_qty

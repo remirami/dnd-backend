@@ -176,7 +176,8 @@ class OfficialItemsTest(APITestCase):
         self.assertEqual(entries['Torch', 'ordinary']['versions'][0]['price'], '1 CP')
         plus_one = entries['Weapon +1', 'uncommon']
         self.assertEqual((len(plus_one['versions']), plus_one['kind'], plus_one['in_fights']), (38, 'weapon', 'all'))
-        self.assertEqual(entries['Flame Tongue', 'rare']['in_fights'], 'part')
+        self.assertEqual(entries['Flame Tongue', 'rare']['in_fights'], 'all')
+        self.assertEqual(entries['Dagger of Venom', 'rare']['in_fights'], 'part')
         self.assertEqual(entries['Wand of Fireballs', 'rare']['in_fights'], 'none')
         self.assertEqual(entries['Ioun Stone', 'very_rare']['in_fights'], 'part')
         self.assertIsNone(entries['Rope', 'ordinary']['in_fights'])

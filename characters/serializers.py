@@ -179,7 +179,7 @@ class CharacterItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = CharacterItem
         fields = "__all__"
-        read_only_fields = ('character',)
+        read_only_fields = ('character', 'chosen_type')
 
     def get_item_details(self, obj):
         if not obj.item:

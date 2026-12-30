@@ -38,7 +38,8 @@ def in_aura(paladin, creature):
 # ---------------------------------------------------------------------------
 
 def initiative_advantage(participant):
-    return has(participant, 'Feral Instinct') or has(participant, 'Remarkable Athlete')
+    from combat.magic_gear import is_alert
+    return has(participant, 'Feral Instinct') or has(participant, 'Remarkable Athlete') or is_alert(participant)
 
 
 def on_initiative(participant):
@@ -120,10 +121,14 @@ def speed_bonus(participant):
 # Saving throws and failed rolls
 # ---------------------------------------------------------------------------
 
-def save_advantage(target, ability, source=None):
-    """Whether a class feature, a spell or a potion gives advantage on this save. `source` is the creature that forces it."""
+def save_advantage(target, ability, source=None, magic=False, breath=False):
+    """
+    Whether a class feature, a spell or an item gives advantage on this save. `source` is the creature
+    that forces it, `magic` says that it's against a spell, and `breath` against a dragon's breath.
+    """
     from combat.lasting_spells import save_helped
-    if save_helped(target, ability):
+    from combat.magic_gear import helps_save
+    if save_helped(target, ability) or helps_save(target, magic, breath):
         return True
     if not target.character or not target.uses_srd_5_2():
         return False

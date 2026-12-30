@@ -110,6 +110,11 @@ grant_feature(monk, {'name': 'Quivering Palm', 'description': '-'}, 'Monk')  # f
 drinker = srd_hero('Tough Vera', 'fighter', strength=10)
 for name in ('Potion of Giant Strength (Storm)', 'Potion of Gaseous Form', 'Potion of Healing', 'Potion of Climbing'):
     CharacterItem.objects.create(character=drinker, item=Item.objects.get(name=name))
+swordsman = srd_hero('Tough Flora', 'fighter', strength=20)
+for name, slot in (('Flame Tongue Longsword', 'main_hand'), ('Ring of Resistance', 'ring')):
+    item = Item.objects.get(name=name)
+    CharacterItem.objects.create(
+        character=swordsman, item=item, is_equipped=True, is_attuned=item.requires_attunement, equipment_slot=slot)
 shortsword = Weapon.objects.get(name='Shortsword')
 CharacterItem.objects.create(character=rogue, item=shortsword, is_equipped=True, equipment_slot='main_hand')
 
@@ -129,6 +134,7 @@ CharacterStats.objects.create(character=planned_hero, hit_points=30, max_hit_poi
     'druid': druid.pk,
     'rogue': rogue.pk,
     'drinker': drinker.pk,
+    'swordsman': swordsman.pk,
     'monk': monk.pk,
     'monsters': dict(Enemy.objects.values_list('name', 'pk')),
 }))

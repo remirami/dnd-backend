@@ -144,7 +144,7 @@ def dazzle(session, creature):
                 in_wall(_center(area), area.spell['toward'], area.spell['wall'] + 40, x, y, 20, 20)
                 for x, y in creature.get_occupied_cells()):
             continue
-        saved, text = roll_save(creature, 'CON', area.spell['dc'])
+        saved, text = roll_save(creature, 'CON', area.spell['dc'], magic=True)
         blinded = not saved and _give(session, area, creature, 'blinded', 'light', until=session.current_round + 10)
         _log(session, creature, f"{creature.get_name()} {text} against the light of the Prismatic Wall"
              f"{' and is blinded' if blinded else ''}.")
@@ -155,7 +155,7 @@ def pass_layers(session, area, creature):
     from combat.lasting_spells import _hurt, _log, damage_share, roll_save
     dc, total = area.spell['dc'], 0
     for damage_type in PRISMATIC_DAMAGE:
-        saved, _ = roll_save(creature, 'DEX', dc)
+        saved, _ = roll_save(creature, 'DEX', dc, magic=True)
         amount = calculate_damage('12d6')[0]
         _hurt(creature, int(amount * damage_share(creature, 'DEX', saved, True)), damage_type)
         total += creature.last_damage_dealt
@@ -163,10 +163,10 @@ def pass_layers(session, area, creature):
             break
     line = f'{creature.get_name()} goes through the layers of the Prismatic Wall and takes {total} damage'
     if creature.current_hp > 0:
-        if not roll_save(creature, 'DEX', dc)[0] and _give(
+        if not roll_save(creature, 'DEX', dc, magic=True)[0] and _give(
                 session, area, creature, 'restrained', 'indigo', save='end', ability='CON', counts='petrified'):
             line += ', is restrained'
-        if not roll_save(creature, 'DEX', dc)[0] and _give(session, area, creature, 'blinded', 'violet', violet=True):
+        if not roll_save(creature, 'DEX', dc, magic=True)[0] and _give(session, area, creature, 'blinded', 'violet', violet=True):
             line += ', is blinded'
     _log(session, creature, f'{line}.', damage=total)
 
@@ -174,7 +174,7 @@ def pass_layers(session, area, creature):
 def violet(session, creature, effect):
     """At the start of the caster's turn, a creature that the violet layer blinded sees again or is gone."""
     from combat.lasting_spells import _log, _save, _take_off, _uses, effects_on, roll_save
-    saved, text = roll_save(creature, 'WIS', effect['dc'])
+    saved, text = roll_save(creature, 'WIS', effect['dc'], magic=True)
     _take_off(creature, effect)
     line = f'{creature.get_name()} {text} against the violet layer'
     if saved:

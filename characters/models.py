@@ -709,6 +709,8 @@ class CharacterItem(models.Model):
     is_attuned = models.BooleanField(default=False)
     equipment_slot = models.CharField(max_length=20, choices=EQUIPMENT_SLOTS, default='inventory')
     notes = models.TextField(blank=True)
+    chosen_type = models.CharField(
+        max_length=20, blank=True, help_text="The damage type that e.g. Armor of Resistance protects against")
     
     class Meta:
         unique_together = ['character', 'item', 'equipment_slot']

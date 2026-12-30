@@ -2100,6 +2100,8 @@ class CombatParticipant(models.Model):
 
     
     last_damage_dealt = 0  # by the latest take_damage, after resistances
+    shot = False  # while it takes damage from a ranged weapon
+    pierced_type = None  # while it takes damage from a weapon that ignores resistance to this type
 
     @staticmethod
     def _damage_type_name(damage_type):
@@ -2134,6 +2136,20 @@ class CombatParticipant(models.Model):
 
     def _resist_damage(self, amount, dtype_name):
         """Damage of one type after resistance, immunity or vulnerability, and details of what changed it."""
+        from combat.magic_gear import vulnerable_through
+        actual_damage, info = self._reduce_damage(amount, dtype_name)
+        if info and info['type'] == 'resistance' and dtype_name and dtype_name == self.pierced_type:
+            actual_damage, info = amount, None
+        cursed = vulnerable_through(self, dtype_name)
+        if cursed and actual_damage and not (info and info['type'] == 'vulnerability'):
+            actual_damage *= 2
+            info = None if info else {
+                'type': 'vulnerability', 'source': cursed, 'damage_type': dtype_name,
+                'original_damage': amount, 'actual_damage': actual_damage}
+        return actual_damage, info
+
+    def _reduce_damage(self, amount, dtype_name):
+        """The damage and details, before cursed items and weapons that ignore resistance."""
         from combat.utils import apply_resistance
 
         actual_damage = amount
@@ -2279,8 +2295,10 @@ class CombatParticipant(models.Model):
                     'actual_damage': actual_damage,
                 }
 
-        from combat.potions import resistance_from
-        source = 'Warding Bond' if self.has_buff('warding bond') else resistance_from(self, dtype_name)
+        from combat import magic_gear, potions
+        source = None if was_resisted else (
+            'Warding Bond' if self.has_buff('warding bond') else potions.resistance_from(self, dtype_name)
+            or magic_gear.resistance_from(self, dtype_name, self.shot))
         if not was_resisted and source:
             actual_damage = amount // 2
             info = {
@@ -2889,6 +2907,10 @@ class CombatParticipant(models.Model):
         
         # Dead characters cannot be healed without true resurrection
         if self.death_save_failures >= 3 and not allow_revive:
+            return self.current_hp
+
+        from combat.magic_gear import cannot_heal
+        if cannot_heal(self):
             return self.current_hp
 
         self.current_hp = min(self.max_hp, self.current_hp + amount)

@@ -1465,7 +1465,7 @@ class SpellOnTarget:
 
     def _roll_save(self):
         """Roll the saving throw, with everything that helps or hinders it"""
-        target_save_adv = save_advantage(self.target, self.cast.save_type.upper(), self.caster)
+        target_save_adv = save_advantage(self.target, self.cast.save_type.upper(), self.caster, magic=True)
         target_save_disadv = (
             class_features.takes_staggered(self.target) or self.cast.metamagic == 'heightened'
             or lasting_spells.save_hindered(self.target, self.cast.save_type))

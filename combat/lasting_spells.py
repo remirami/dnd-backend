@@ -397,7 +397,7 @@ def _end_area(session, area):
     for creature in session.participants.filter(is_active=True):
         if not _can_affect(area, creature) or (_has_map(session) and not _is_in(area, creature)):
             continue
-        saved, text = roll_save(creature, 'DEX', spell['dc'])
+        saved, text = roll_save(creature, 'DEX', spell['dc'], magic=True)
         hurt = _hurt(creature, int(amount * damage_share(creature, 'DEX', saved, True)), 'fire')
         _log(session, area.caster, f'{creature.get_name()} {text} and {hurt}.', target=creature,
              damage=creature.last_damage_dealt)
@@ -426,7 +426,7 @@ def on_damage(creature):
         if effect.get('on_damage') == 'ends':
             _take_off(creature, effect)
         elif effect.get('on_damage') == 'save':
-            saved, text = roll_save(creature, effect['ability'], effect['dc'])
+            saved, text = roll_save(creature, effect['ability'], effect['dc'], magic=True)
             if saved:
                 _take_off(creature, effect)
             _log(creature.combat_session, creature,
@@ -461,7 +461,7 @@ def reveal(creature):
 
 
 def _save_against(session, creature, effect):
-    saved, text = roll_save(creature, effect['ability'], effect['dc'])
+    saved, text = roll_save(creature, effect['ability'], effect['dc'], magic=True)
     line = f"{creature.get_name()} {text} against {effect['name']}"
     if effect.get('counts'):
         key = 'successes' if saved else 'failures'
@@ -687,7 +687,7 @@ def _strike(session, area, creature, by_entering=False):
     if settings.get('no_save'):
         saved = False
     else:
-        saved, text = roll_save(creature, ability, spell['dc'])
+        saved, text = roll_save(creature, ability, spell['dc'], magic=True)
         line += f', {text}'
     damage = settings.get('damage') or (
         (rule['damage'], rule.get('upcast_dice') or 0, rule['damage_type']) if rule.get('damage') else None)
@@ -962,7 +962,7 @@ def start_turn(session, creature):
             for area in _areas_named(session, effect['spell']):
                 _had_its_turn(session, area, creature)  # freed, it isn't caught again at once
         if effect.get('choice') == 'turns' and creature.current_hp > 0:
-            saved, text = roll_save(creature, 'WIS', effect['dc'])
+            saved, text = roll_save(creature, 'WIS', effect['dc'], magic=True)
             if not saved:
                 _lose_actions(creature, 'is cursed and can only dodge')
                 _uses(creature)['dodge_active'] = True
@@ -1064,7 +1064,7 @@ def _storm(session, area, caster):
     for creature in under:
         share, text = 1, ''
         if turn == 3:
-            saved, text = roll_save(creature, 'DEX', area.spell['dc'])
+            saved, text = roll_save(creature, 'DEX', area.spell['dc'], magic=True)
             share, text = damage_share(creature, 'DEX', saved, True), f' {text} and'
         hurt = _hurt(creature, int(amount * share), damage_type)
         _log(session, caster, f'{name} from the Storm of Vengeance: {creature.get_name()}{text} {hurt}.',
@@ -1077,7 +1077,7 @@ def _hound(session, area, caster):
             if _can_affect(area, p) and _is_in(area, p)]
     if near:
         victim = near[0]
-        saved, text = roll_save(victim, 'DEX', area.spell['dc'])
+        saved, text = roll_save(victim, 'DEX', area.spell['dc'], magic=True)
         hurt = 'avoids the bite' if saved else _hurt(victim, calculate_damage('4d8')[0], 'force')
         _log(session, caster, f"{caster.get_name()}'s Faithful Hound bites: {victim.get_name()} {text} and {hurt}.",
              target=victim, damage=None if saved else victim.last_damage_dealt)
@@ -1380,7 +1380,7 @@ def holy_aura_blinds(session, attacker, target, is_melee):
         return ''
     for area in _areas_named(session, 'holy aura'):
         if area.caster.participant_type == target.participant_type and _is_in(area, target):
-            saved, text = roll_save(attacker, 'CON', area.spell['dc'])
+            saved, text = roll_save(attacker, 'CON', area.spell['dc'], magic=True)
             if not saved:
                 from combat.srd_class_features import give_condition
                 if give_condition(session, attacker, 'blinded', target.get_name(), last_round=session.current_round + 1):

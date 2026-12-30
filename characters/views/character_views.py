@@ -1777,6 +1777,28 @@ class CharacterViewSet(viewsets.ModelViewSet):
             "attunement_slots_max": 3,
         })
 
+    @action(detail=True, methods=['post'], url_path='choose_item_type')
+    def choose_item_type(self, request, pk=None):
+        """
+        Choose the damage type that an item, such as Armor of Resistance, protects against.
+
+        Request body: { "character_item_id": <int>, "damage_type": "fire" }
+        """
+        from combat.magic_gear import CHOICES
+        character = self.get_object()
+        owned = character.character_items.filter(pk=request.data.get('character_item_id')).select_related('item').first()
+        if not owned:
+            return Response({"error": "Item not found in character's inventory"}, status=status.HTTP_404_NOT_FOUND)
+        damage_type = str(request.data.get('damage_type') or '').lower()
+        if damage_type not in CHOICES.get(owned.item.family, ()):
+            return Response(
+                {"error": f"{owned.item.name} can't protect against that"}, status=status.HTTP_400_BAD_REQUEST)
+        if character.combat_participations.filter(combat_session__status='active', is_active=True).exists():
+            return Response({"error": "This can't be changed during a fight"}, status=status.HTTP_400_BAD_REQUEST)
+        owned.chosen_type = damage_type
+        owned.save(update_fields=['chosen_type'])
+        return Response({"message": f"{owned.item.name} now protects against {damage_type}", "chosen_type": damage_type})
+
     @action(detail=True, methods=['post'], url_path='remove_item')
     def remove_item(self, request, pk=None):
         """Remove an item from character's inventory"""

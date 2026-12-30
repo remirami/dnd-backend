@@ -12,6 +12,8 @@ Implements the 8 official 2024 Weapon Mastery properties:
 """
 import math
 
+from combat import magic_gear
+
 
 WEAPON_MASTERY_MAP = {
     'Cleave': ['Greataxe', 'Halberd'],
@@ -243,7 +245,10 @@ def apply_mastery_on_hit(
             if c_total >= sec_ac:
                 mod_for_cleave = min(0, ability_mod)
                 c_dmg, _ = calculate_damage(getattr(weapon_obj, 'damage_dice', '1d12') if weapon_obj else '1d12', mod_for_cleave, False)
-                second_target.take_damage(c_dmg, damage_type=damage_type)
+                added = magic_gear.damage_added(attacker, second_target, weapon_obj, False)
+                second_target.take_damage(
+                    c_dmg + sum(amount for amount, _, _ in added), damage_type=damage_type, damage_parts=[
+                        (c_dmg, damage_type), *((amount, kind or damage_type) for amount, kind, _ in added)])
                 c_dmg = second_target.last_damage_dealt
                 result['annotation'] = f"⚔️ Cleave: Struck {second_target.get_name()} for {c_dmg} {damage_type or ''} damage (rolled {c_total} vs AC {sec_ac})!{second_target.resistance_note()}"
                 cleave_act = CombatAction.objects.create(

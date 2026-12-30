@@ -2,6 +2,7 @@
 import random
 import re
 
+from combat import magic_gear
 from combat.condition_effects import evaluate_attack_roll_conditions, is_auto_critical
 from combat.environmental_effects import calculate_cover_ac_bonus, get_lighting_attack_modifier
 from combat.srd_casting import casting_weapon, spellcasting_modifier, true_strike_is_ranged
@@ -90,6 +91,8 @@ def _advantage(session, caster, target, ranged, near):
         caster.save(update_fields=['feature_uses'])
     if (target.feature_uses or {}).get('dodge_active') and not target.is_incapacitated():
         hinders.append('Target is dodging')
+    if magic_gear.hampers_spell_attacks(target):
+        hinders.append('Spellguard Shield')
     if ranged and _has_places(caster, target):
         foes = session.participants.filter(is_active=True, current_hp__gt=0).exclude(
             participant_type=caster.participant_type)
@@ -208,6 +211,7 @@ def roll_spell_attack(session, caster, target, kind, spell_name):
         roll, ability, proficiency, True, other, exhaustion_level=caster.get_exhaustion_level())
 
     armor_class = target.calculate_effective_ac(cover_bonus=_cover_bonus(session, caster, target, ranged))
+    armor_class += magic_gear.ranged_armor(target, ranged)
     critical = roll == 20
     hit = critical or (roll != 1 and total >= armor_class)
     if hit:
@@ -220,6 +224,10 @@ def roll_spell_attack(session, caster, target, kind, spell_name):
         hit = False
         armor_class += 5
         notes = notes + ['Shield']
+    if critical and magic_gear.softens_criticals(target):
+        critical = False
+        if hit:
+            notes = notes + ['Adamantine Armor: no critical hit']
     if not hit:
         missed(caster, target)
     note = f"{'' if not notes else ' (' + ', '.join(notes) + ')'}"
