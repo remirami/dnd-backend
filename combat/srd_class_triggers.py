@@ -203,7 +203,7 @@ def strike(session, attacker, target, feature, reaction=False):
     if dexterous and (not melee or attacker.get_ability_modifier('DEX') > attacker.get_ability_modifier('STR')):
         ability = 'DEX'
     modifier = attacker.get_ability_modifier(ability)
-    magic = attacker.get_magic_item_bonuses()
+    magic = attacker.get_magic_item_bonuses(weapon)
 
     advantage, disadvantage, _ = evaluate_attack_roll_conditions(attacker, target, is_melee=melee)
     advantage = (advantage or bool(attack_advantage(attacker, target))) and not is_elusive(target)

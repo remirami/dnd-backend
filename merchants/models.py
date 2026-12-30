@@ -52,7 +52,7 @@ class MerchantEncounter(models.Model):
         
         # Add 0-20% variation
         variation = random.uniform(0.8, 1.2)
-        return int(base_price * variation)
+        return max(1, int(base_price * variation))
     
     def get_available_items(self):
         """Get unsold items from inventory"""

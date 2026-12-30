@@ -222,7 +222,8 @@ class WeaponAttack:
             else:
                 self.equipped_weapon = Weapon.objects.filter(name__iexact=self.attack_name).first()
                 if not self.equipped_weapon:
-                    self.equipped_weapon = Weapon.objects.filter(name__icontains=self.attack_name).first()
+                    self.equipped_weapon = Weapon.objects.filter(
+                        name__icontains=self.attack_name, is_magical=False).first()
 
         # 2. Fall back to equipped weapon in slot if not an explicit unarmed attack
         if not is_unarmed_attack:
@@ -799,7 +800,7 @@ class WeaponAttack:
     def _add_bonuses(self):
         """Bonuses to the attack roll from items, spells and features"""
         # Get magic item bonuses
-        self.magic_bonuses = self.attacker.get_magic_item_bonuses()
+        self.magic_bonuses = self.attacker.get_magic_item_bonuses(self.equipped_weapon)
         self.other_modifiers += self.magic_bonuses['to_hit']
 
         # 5e Bless buff: add +1d4 to attack rolls

@@ -696,6 +696,9 @@ class CharacterItem(models.Model):
         ('gloves', 'Gloves'),
         ('helmet', 'Helmet'),
         ('cloak', 'Cloak'),
+        ('belt', 'Belt'),
+        ('eyes', 'Eyes'),
+        ('other', 'Other'),  # Worn or carried magic items; there can be more than one
         ('inventory', 'Inventory'),  # Not equipped
     ]
     

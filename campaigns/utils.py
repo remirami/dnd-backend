@@ -322,6 +322,7 @@ class TreasureGenerator:
             TreasureRoom object
         """
         from items.models import Item
+        from merchants.rarity_weights import select_random_items
 
         from .models import TreasureRoom
         
@@ -352,9 +353,8 @@ class TreasureGenerator:
             
         elif room_type == 'consumables':
             # Generate consumable items
-            consumables = list(srd_items(Item.objects.filter(
-                category__name='Consumable'
-            )).order_by('?')[:random.randint(2, 4)])
+            consumables = select_random_items(
+                encounter_number, random.randint(2, 4), Item.objects.filter(category__name='Consumable'))
             
             if consumables:
                 rewards['items'] = [
@@ -370,9 +370,8 @@ class TreasureGenerator:
             
         elif room_type == 'magical':
             # Guaranteed magic item (if available)
-            magic_items = list(srd_items(Item.objects.filter(
-                category__name='Magic Item'
-            )).order_by('?')[:1])
+            magic_items = select_random_items(
+                encounter_number, 1, Item.objects.filter(category__name='Magic Item'))
             
             if magic_items:
                 item = magic_items[0]
@@ -397,7 +396,7 @@ class TreasureGenerator:
             mystery_type = random.choice(['items', 'gold', 'xp'])
             
             if mystery_type == 'items':
-                all_items = list(srd_items(Item.objects.all()).order_by('?')[:random.randint(1, 3)])
+                all_items = select_random_items(encounter_number, random.randint(1, 3))
                 if all_items:
                     rewards['items'] = [
                         {'item_id': item.id, 'quantity': random.randint(1, 2), 'name': item.name}
