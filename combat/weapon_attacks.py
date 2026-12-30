@@ -675,12 +675,11 @@ class WeaponAttack:
                 participant_type=self.attacker.participant_type,
                 is_active=True,
                 current_hp__gt=0
-            ).exclude(id=self.attacker.id)
-            active_allies = [a for a in allies if not a.is_incapacitated()]
-            if active_allies:
+            ).exclude(id__in=[self.attacker.id, self.target.id])
+            # An ally has to be within 5 ft of the target and able to act
+            if any(not a.is_incapacitated() and (not self.has_coords or a.is_adjacent_to(self.target)) for a in allies):
                 self.advantage = True
-                if "Pack Tactics" not in self.adv_reasons:
-                    self.adv_reasons.append("Pack Tactics")
+                self.adv_reasons.append("Pack Tactics")
 
         # Flanking check for melee attacks (5e optional tactical rule)
         if self.is_melee:
@@ -709,28 +708,6 @@ class WeaponAttack:
                     self.advantage = True
                     if "Flanking" not in self.adv_reasons:
                         self.adv_reasons.append("Flanking")
-
-        # Check Pack Tactics trait (5e rule: advantage if ally within 5 ft of target and not incapacitated)
-        if hasattr(self.attacker, 'has_trait') and self.attacker.has_trait('pack_tactics'):
-            allies = self.session.participants.filter(
-                participant_type=self.attacker.participant_type,
-                is_active=True,
-                current_hp__gt=0
-            ).exclude(id=self.attacker.id)
-            for ally in allies:
-                if ally.is_incapacitated():
-                    continue
-                if self.has_coords:
-                    if ally.get_distance_to(self.target) <= 5:
-                        self.advantage = True
-                        if "Pack Tactics" not in self.adv_reasons:
-                            self.adv_reasons.append("Pack Tactics")
-                        break
-                else:
-                    self.advantage = True
-                    if "Pack Tactics" not in self.adv_reasons:
-                        self.adv_reasons.append("Pack Tactics")
-                    break
 
     def _weigh_overrides(self):
         """Advantage from Heroic Inspiration and the DM"""
