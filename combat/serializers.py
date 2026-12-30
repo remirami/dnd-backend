@@ -338,6 +338,7 @@ class CombatParticipantSerializer(serializers.ModelSerializer):
         enemy = instance.resolve_enemy()
         
         if enemy:
+            data['enemy_id'] = enemy.id
             data['creature_type'] = enemy.get_creature_type_display() if hasattr(enemy, 'get_creature_type_display') else getattr(enemy, 'creature_type', '')
             data['alignment'] = enemy.get_alignment_display() if hasattr(enemy, 'get_alignment_display') else getattr(enemy, 'alignment', '')
             data['challenge_rating'] = str(enemy.challenge_rating) if enemy.challenge_rating is not None else None

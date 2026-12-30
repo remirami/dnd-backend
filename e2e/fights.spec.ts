@@ -413,6 +413,13 @@ test('the setup page suggests a fight, rates it and starts it', async ({ page, p
   await suggestions.first().getByRole('button', { name: 'Replace enemies' }).click();
   await expect(meter).toContainText('Difficulty: Low');
   const enemies = (await session()).participants.filter((p: { participant_type: string }) => p.participant_type === 'enemy');
+  // Websites from before the monster cards in the roster show the names as plain text
+  const rosterName = page.getByRole('button', { name: enemies[0].name, exact: true });
+  if (await rosterName.count()) {
+    await rosterName.first().hover();
+    await expect(page.getByRole('dialog', { name: `About ${enemies[0].name}` })).toContainText(/AC \d+ · HP \d+/);
+    await page.mouse.move(0, 0);
+  }
   expect(enemies).toHaveLength(2);
 
   await page.getByRole('button', { name: /Begin Combat/i }).click();

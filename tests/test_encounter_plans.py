@@ -131,6 +131,11 @@ class EncounterPlanTests(TestCase):
             [(p.get_name(), p.current_hp, p.max_hp) for p in session.participants.order_by('pk')],
             [('Ada', 30, 40), ('Ogre 1', 68, 68), ('Ogre 2', 68, 68),
              *((f'Goblin Warrior {n}', 10, 10) for n in (1, 2, 3))])
+        # The website shows a stat block for each of them
+        shown = self.client.get(f'/api/combat/sessions/{session.pk}/').data['participants']
+        names = {p['name']: Enemy.objects.get(pk=p['enemy_id']).name for p in shown if p['participant_type'] == 'enemy'}
+        self.assertEqual((names['Ogre 2'], names['Goblin Warrior 3']), ('Ogre', 'Goblin Warrior'))
+        self.assertTrue(all('enemy_id' not in p for p in shown if p['participant_type'] == 'character'))
         self.assertEqual(self.client.post(f'/api/combat/sessions/{session.pk}/start/').status_code, 200)
 
     def test_a_fight_needs_monsters(self):
