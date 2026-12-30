@@ -1,9 +1,12 @@
 from django.db.models import Case, Q, When
 from rest_framework import viewsets
+from rest_framework.decorators import action
+from rest_framework.response import Response
 
 from core.permissions import IsStaffOrReadOnly
 from core.srd_content import srd_items
 
+from .catalog import catalog
 from .models import Armor, Consumable, Item, ItemCategory, ItemProperty, MagicItem, Weapon
 from .serializers import (
     ArmorSerializer,
@@ -13,6 +16,7 @@ from .serializers import (
     ItemSerializer,
     MagicItemSerializer,
     WeaponSerializer,
+    serialize_item,
 )
 
 
@@ -46,7 +50,7 @@ class ItemViewSet(viewsets.ModelViewSet):
     permission_classes = [IsStaffOrReadOnly]
     
     def get_queryset(self):
-        queryset = Item.objects.select_related('category', 'magicitem').prefetch_related('properties')
+        queryset = Item.objects.select_related('category', 'magicitem', 'weapon', 'armor').prefetch_related('properties')
         if self.action == 'list':
             queryset = srd_items(queryset)
         search = self.request.query_params.get('search', None)
@@ -74,6 +78,14 @@ class ItemViewSet(viewsets.ModelViewSet):
                 default=2,
             )).order_by('is_magical', 'match', 'name')
         return queryset.order_by('name')
+
+    def retrieve(self, request, *args, **kwargs):
+        return Response(serialize_item(self.get_object()))
+
+    @action(detail=False, methods=['get'])
+    def catalog(self, request):
+        """All items at once, for browsing: each one once, with the versions it comes in."""
+        return Response(catalog())
 
 
 class WeaponViewSet(viewsets.ModelViewSet):
