@@ -131,7 +131,7 @@ dnd-backend/
 │   ├── logs/                 # Combat logs and analytics
 │   ├── core/                 # Shared utilities
 │   ├── tests/                # Test suite (40+ test files)
-│   ├── scripts/              # Debug, seed, repair, and utility scripts
+│   ├── scripts/              # Game data and token image scripts
 │   └── docs/                 # Documentation
 │
 └── dnd-frontend/             # Next.js frontend
