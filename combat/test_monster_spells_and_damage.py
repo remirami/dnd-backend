@@ -120,3 +120,29 @@ class MixedDamageTests(MonsterFightCase):
         self.assertEqual([t for _, t in _parse_damage_parts('2d8 bludgeoning + 4d6 cold')], ['bludgeoning', 'cold'])
         self.assertEqual(_parse_damage_parts('5'), [(5, 'untyped')])
         self.assertEqual(sum(a for a, _ in _split_half([(5, 'fire'), (5, 'cold'), (5, 'acid')])), 7)
+
+
+class PackTacticsTests(MonsterFightCase):
+    def advantage(self, **helper):
+        """Why a Wolf attacks the hero with advantage while another Wolf is somewhere on the battlefield."""
+        self.hero.position_x = self.hero.position_y = 10
+        self.hero.save()
+        wolf = self.monster('Wolf', initiative=30, position_x=15, position_y=10)
+        other = self.monster('Wolf', position_y=10, **helper)
+        with patch('combat.weapon_attacks.roll_d20', return_value=(2, '2')):
+            response = self.client.post(f'/api/combat/sessions/{self.session.pk}/attack/', {
+                'attacker_id': wolf.pk, 'target_id': self.hero.pk, 'attack_name': 'Bite'}, format='json')
+        self.assertEqual(response.status_code, 200, response.data)
+        other.delete()
+        wolf.delete()
+        self.assertEqual(response.data['is_advantage'], bool(response.data['advantage_reasons']))
+        return response.data['advantage_reasons']
+
+    def test_an_ally_only_helps_within_5_feet_of_the_target(self):
+        self.assertIn('Pack Tactics', self.advantage(position_x=5))
+        self.assertEqual(self.advantage(position_x=20), [])
+        self.assertEqual(self.advantage(position_x=100), [])
+
+    def test_an_incapacitated_ally_does_not_help(self):
+        with patch('combat.models.CombatParticipant.is_incapacitated', lambda p: p.position_x == 5):
+            self.assertEqual(self.advantage(position_x=5), [])
