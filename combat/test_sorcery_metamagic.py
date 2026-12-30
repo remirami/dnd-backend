@@ -317,7 +317,7 @@ class SorceryAndMetamagicTests(TestCase):
         view = CombatSessionViewSet.as_view({'post': 'cast_spell'})
 
         # Mock roll_d20 to spy on disadvantage parameter
-        with mock.patch('combat.views.combat_action_views.roll_d20', return_value=(10, "10")) as mock_roll:
+        with mock.patch('combat.spell_casting.roll_d20', return_value=(10, "10")) as mock_roll:
             req = self.factory.post(
                 f'/combat/sessions/{self.session.id}/cast_spell/',
                 {

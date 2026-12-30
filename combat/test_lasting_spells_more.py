@@ -107,7 +107,7 @@ class MoreLastingSpellTests(LastingSpellCase):
         self.assertEqual(lasting_spells.damage_lost(self.target), 0)
 
     def test_a_resisted_ray_weakens_one_attack(self):
-        with mock.patch('combat.views.combat_action_views.roll_d20', return_value=(20, '')):
+        with mock.patch('combat.spell_casting.roll_d20', return_value=(20, '')):
             self.stats.spell_save_dc = 1
             self.stats.save()
             self.cast('Ray of Enfeeblement')
