@@ -77,7 +77,7 @@ class PracticeMonsterResistanceTests(TestCase):
         self.hero.add_buff('Hex', caster_id=self.hero.pk)
         self.hero.feature_uses['hex_target_id'] = monster.pk
         self.hero.save()
-        with patch('combat.views.combat_action_views._is_quarry', side_effect=lambda a, t, spell: spell == 'hex'), \
+        with patch('combat.weapon_attacks.is_quarry', side_effect=lambda a, t, spell: spell == 'hex'), \
                 patch('random.randint', return_value=6):
             response = self.client.post(f'/api/combat/sessions/{self.session.pk}/attack/', {
                 'attacker_id': self.hero.pk, 'target_id': monster.pk, 'attack_name': 'Unarmed Strike'}, format='json')

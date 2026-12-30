@@ -161,7 +161,7 @@ class SubclassSpecializationTests(APITestCase):
 
         url = f"/api/combat/sessions/{self.session.id}/attack/"
         # Mock d20 roll to 19 (natural 19 is critical for Champion)
-        with patch('combat.views.combat_action_views.roll_d20', return_value=(19, "d20: 19")):
+        with patch('combat.weapon_attacks.roll_d20', return_value=(19, "d20: 19")):
             response = self.client.post(url, {
                 'attacker_id': champ_p.id,
                 'target_id': target.id,
@@ -219,7 +219,7 @@ class SubclassSpecializationTests(APITestCase):
         target = self._create_participant('Goblin Chief', p_type='enemy', hp=20, max_hp=30, ac=10)
 
         url = f"/api/combat/sessions/{self.session.id}/attack/"
-        with patch('combat.views.combat_action_views.roll_d20', return_value=(15, "d20: 15")):
+        with patch('combat.weapon_attacks.roll_d20', return_value=(15, "d20: 15")):
             with patch('combat.subclasses.random.randint', return_value=6):
                 response = self.client.post(url, {
                     'attacker_id': hunter_p.id,
@@ -239,7 +239,7 @@ class SubclassSpecializationTests(APITestCase):
         hunter_p.attacks_remaining = 1
         hunter_p.action_used = False
         hunter_p.save()
-        with patch('combat.views.combat_action_views.roll_d20', return_value=(15, "d20: 15")):
+        with patch('combat.weapon_attacks.roll_d20', return_value=(15, "d20: 15")):
             response2 = self.client.post(url, {
                 'attacker_id': hunter_p.id,
                 'target_id': target.id,
@@ -257,7 +257,7 @@ class SubclassSpecializationTests(APITestCase):
         target = self._create_participant('Healthy Orc', p_type='enemy', hp=30, max_hp=30, ac=10)
 
         url = f"/api/combat/sessions/{self.session.id}/attack/"
-        with patch('combat.views.combat_action_views.roll_d20', return_value=(15, "d20: 15")):
+        with patch('combat.weapon_attacks.roll_d20', return_value=(15, "d20: 15")):
             response = self.client.post(url, {
                 'attacker_id': hunter_p.id,
                 'target_id': target.id,
@@ -280,7 +280,7 @@ class SubclassSpecializationTests(APITestCase):
         target = self._create_participant('Skeleton', p_type='enemy', hp=4, max_hp=10, ac=10)
 
         url = f"/api/combat/sessions/{self.session.id}/attack/"
-        with patch('combat.views.combat_action_views.roll_d20', return_value=(15, "d20: 15")):
+        with patch('combat.weapon_attacks.roll_d20', return_value=(15, "d20: 15")):
             with patch('combat.utils.random.randint', return_value=8):
                 response = self.client.post(url, {
                     'attacker_id': fiend_p.id,
@@ -330,7 +330,7 @@ class SubclassSpecializationTests(APITestCase):
 
         # 2. Strike target with Open Hand Technique Topple
         url_atk = f"/api/combat/sessions/{self.session.id}/attack/"
-        with patch('combat.views.combat_action_views.roll_d20', return_value=(15, "d20: 15")):
+        with patch('combat.weapon_attacks.roll_d20', return_value=(15, "d20: 15")):
             # Mock enemy DEX save to roll 2 (fails vs DC 8 + 2 + 2 = 12)
             with patch('combat.subclasses.roll_d20', return_value=(2, "d20: 2")):
                 res_atk = self.client.post(url_atk, {
