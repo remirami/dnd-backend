@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from .catalog import in_fights, price
 from .models import Armor, Consumable, Item, ItemCategory, ItemProperty, MagicItem, Weapon
 
 
@@ -27,6 +28,8 @@ class ItemSerializer(serializers.ModelSerializer):
     )
     rarity_display = serializers.CharField(source='get_rarity_display', read_only=True)
     magic = serializers.SerializerMethodField()
+    price = serializers.SerializerMethodField()
+    in_fights = serializers.SerializerMethodField()
     
     class Meta:
         model = Item
@@ -39,6 +42,15 @@ class ItemSerializer(serializers.ModelSerializer):
             return None
         return {field: getattr(magic, field) for field in (
             'bonus_to_hit', 'bonus_to_damage', 'bonus_to_ac', 'bonus_to_saves', 'charges', 'recharge')}
+
+    def get_price(self, item):
+        return price(item.cost_cp, item.value, item.is_magical)
+
+    def get_in_fights(self, item):
+        magic = self.get_magic(item) or {}
+        is_equipment = isinstance(item, (Weapon, Armor)) or hasattr(item, 'weapon') or hasattr(item, 'armor')
+        has_bonus = any(magic.get(f'bonus_to_{kind}') for kind in ('hit', 'damage', 'ac', 'saves'))
+        return in_fights(item.name, item.family, item.is_magical, is_equipment, has_bonus)
 
     def create(self, validated_data):
         property_ids = validated_data.pop('property_ids', [])
@@ -93,3 +105,11 @@ class MagicItemSerializer(ItemSerializer):
         model = MagicItem
         fields = '__all__'
 
+
+def serialize_item(item):
+    """An item with the numbers of the weapon, armor and so on that it is."""
+    for kind, serializer in (('weapon', WeaponSerializer), ('armor', ArmorSerializer),
+                             ('consumable', ConsumableSerializer), ('magicitem', MagicItemSerializer)):
+        if hasattr(item, kind):
+            return serializer(getattr(item, kind)).data
+    return ItemSerializer(item).data

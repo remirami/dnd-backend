@@ -31,7 +31,7 @@ from characters.models import (  # noqa: E402
     CharacterSpell,
     CharacterStats,
 )
-from items.models import DamageType, ItemCategory, Weapon  # noqa: E402
+from items.models import Weapon  # noqa: E402
 from spells.models import Spell  # noqa: E402
 
 # Fights save at the same time. SQLite refuses a transaction that reads first and then has to wait to write,
@@ -43,6 +43,7 @@ HEROES = 8  # one for each fight, so that the fights can't affect each other
 call_command('migrate', verbosity=0)
 call_command('import_srd_monsters')
 call_command('import_srd_spells')
+call_command('import_srd_items')
 
 user = User.objects.create_user('tester', password='browser-fights-only')
 fighter, _ = CharacterClass.objects.get_or_create(name='fighter', defaults={'hit_dice': 'd10'})
@@ -106,10 +107,7 @@ druid = srd_hero('Tough Dara', 'druid', wisdom=16)
 rogue = srd_hero('Tough Rowan', 'rogue', dexterity=16)
 monk = srd_hero('Tough Mika', 'monk', level=17, dexterity=20, wisdom=16)
 grant_feature(monk, {'name': 'Quivering Palm', 'description': '-'}, 'Monk')  # from the Open Hand subclass
-shortsword = Weapon.objects.create(
-    name='Shortsword', weapon_type='martial_melee', damage_dice='1d6', finesse=True,
-    damage_type=DamageType.objects.get_or_create(name='piercing')[0],
-    category=ItemCategory.objects.get_or_create(name='Weapon')[0])
+shortsword = Weapon.objects.get(name='Shortsword')
 CharacterItem.objects.create(character=rogue, item=shortsword, is_equipped=True, equipment_slot='main_hand')
 
 # Has no other fights, which could reach the limit when a plan becomes a fight

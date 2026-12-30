@@ -161,3 +161,37 @@ class OfficialItemsTest(APITestCase):
         self.assertGreaterEqual(answer.json()['heal_amount'], 8)
         left = set(CharacterItem.objects.filter(character=self.hero).values_list('item__name', flat=True))
         self.assertEqual(left, {'Potion of Speed', 'Potion of Healing'})
+
+    def test_browsing_shows_each_item_once_with_its_versions(self):
+        with self.assertNumQueries(1):
+            found = self.client.get('/api/items/catalog/').json()
+        entries = {(entry['name'], entry['rarity']): entry for entry in found}
+        self.assertEqual(len(entries), len(found))
+        self.assertLess(len(found), 500)
+        official = {entry['item']['name'] for entry in srd_item_entries()}
+        self.assertLessEqual(official, {version['name'] for entry in found for version in entry['versions']})
+
+        self.assertEqual(entries['Longsword', 'ordinary']['summary'], '1d8 slashing')
+        self.assertEqual(entries['Shield', 'ordinary']['summary'], '+2 AC')
+        self.assertEqual(entries['Torch', 'ordinary']['versions'][0]['price'], '1 CP')
+        plus_one = entries['Weapon +1', 'uncommon']
+        self.assertEqual((len(plus_one['versions']), plus_one['kind'], plus_one['in_fights']), (38, 'weapon', 'all'))
+        self.assertEqual(entries['Flame Tongue', 'rare']['in_fights'], 'part')
+        self.assertEqual(entries['Wand of Fireballs', 'rare']['in_fights'], 'none')
+        self.assertEqual(entries['Ioun Stone', 'very_rare']['in_fights'], 'part')
+        self.assertIsNone(entries['Rope', 'ordinary']['in_fights'])
+        self.assertEqual({entry['kind'] for entry in found}, {
+            'weapon', 'armor', 'ammunition', 'potion', 'scroll', 'ring', 'rod', 'staff', 'wand', 'wondrous', 'tool',
+            'gear'})
+
+    def test_one_item_has_all_its_numbers(self):
+        def item(name):
+            return self.client.get(f"/api/items/{Item.objects.get(name=name).pk}/").json()
+        sword = item('Longsword +1')
+        self.assertEqual((sword['damage_dice'], sword['damage_type'].lower()), ('1d8', 'slashing'))
+        self.assertEqual((sword['magic']['bonus_to_hit'], sword['price'], sword['in_fights']), (1, '415 GP', 'all'))
+        self.assertEqual(item('Chain Mail')['base_ac'], 16)
+        self.assertEqual(item('Dragon Orb')['price'], 'Priceless')
+        self.assertEqual(item('Quarterstaff')['price'], '2 SP')
+        self.assertEqual(item('Staff of the Magi')['price'], '200,000 GP')
+        self.assertEqual(item('Potion of Speed')['in_fights'], 'none')

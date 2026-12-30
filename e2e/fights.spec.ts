@@ -471,3 +471,28 @@ test('a plan is saved, opened again and becomes a fight', async ({ page, playwri
   expect(kinds.filter((kind: string) => kind === 'enemy').length).toBeGreaterThan(1);
   await api.dispose();
 });
+
+test('an item is found on the items page, given to a hero and equipped', async ({ page }) => {
+  const { plannerToken: token } = data();
+  await page.addInitScript((value) => localStorage.setItem('token', value), token);
+  // Websites from before the items page
+  if ((await page.goto('/items'))?.status() === 404) return;
+
+  await page.getByLabel('Search').fill('longsword +2');
+  await page.getByRole('button', { name: /^Weapon \+2/ }).click();
+  const item = page.getByRole('dialog');
+  await expect(item.getByRole('heading', { name: 'Longsword +2' })).toBeVisible();
+  await expect(item.getByText('+2 to attacks and damage')).toBeVisible();
+  await item.getByLabel('Give it to').selectOption({ label: 'Valeros' });
+  await item.getByRole('button', { name: 'Add to inventory' }).click();
+  await expect(page.getByText("Added Longsword +2 to Valeros's inventory")).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.goto('/characters');
+  await page.getByText('Valeros').first().click();
+  await page.getByRole('button', { name: 'Inventory' }).click();
+  await page.getByRole('button', { name: 'Longsword +2', exact: true }).hover();
+  await expect(page.getByRole('dialog', { name: 'About Longsword +2' })).toContainText('+2 to attacks and damage');
+  await page.getByRole('button', { name: 'Equip', exact: true }).last().click();
+  await expect(page.getByText('Equipped Longsword +2 in main_hand')).toBeVisible();
+});

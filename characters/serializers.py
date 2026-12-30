@@ -125,7 +125,7 @@ class CharacterFeatureSerializer(serializers.ModelSerializer):
         return data
 
 
-from items.serializers import ItemSerializer
+from items.serializers import serialize_item
 
 
 class CharacterSpellSerializer(serializers.ModelSerializer):
@@ -185,21 +185,7 @@ class CharacterItemSerializer(serializers.ModelSerializer):
         if not obj.item:
             return None
         
-        item = obj.item
-        if hasattr(item, 'weapon'):
-            from items.serializers import WeaponSerializer
-            return WeaponSerializer(item.weapon).data
-        elif hasattr(item, 'armor'):
-            from items.serializers import ArmorSerializer
-            return ArmorSerializer(item.armor).data
-        elif hasattr(item, 'consumable'):
-            from items.serializers import ConsumableSerializer
-            return ConsumableSerializer(item.consumable).data
-        elif hasattr(item, 'magicitem'):
-            from items.serializers import MagicItemSerializer
-            return MagicItemSerializer(item.magicitem).data
-        
-        return ItemSerializer(item).data
+        return serialize_item(obj.item)
 
 
 class CharacterResistanceSerializer(serializers.ModelSerializer):
