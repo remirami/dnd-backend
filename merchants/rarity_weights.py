@@ -68,13 +68,14 @@ def get_rarity_weights(encounter_depth: int) -> dict:
         return RARITY_WEIGHTS['endgame']
 
 
-def select_random_items(encounter_depth: int, count: int = 5) -> list:
+def select_random_items(encounter_depth: int, count: int = 5, queryset=None) -> list:
     """
     Select random items weighted by rarity based on encounter depth.
     
     Args:
         encounter_depth: Current encounter number in gauntlet
         count: Number of items to select
+        queryset: The items to choose from (default: all)
     
     Returns:
         List of Item objects (or subclasses)
@@ -83,7 +84,7 @@ def select_random_items(encounter_depth: int, count: int = 5) -> list:
     selected_items = []
     
     # Get all items by rarity
-    items_by_rarity = _get_items_by_rarity()
+    items_by_rarity = _get_items_by_rarity(queryset)
     
     # If no items available, return empty list
     if not any(items_by_rarity.values()):
@@ -99,21 +100,27 @@ def select_random_items(encounter_depth: int, count: int = 5) -> list:
         
         if available_items:
             # Randomly select one item of this rarity
-            item = random.choice(available_items)
+            item = _choose_item(available_items)
             selected_items.append(item)
         else:
             # Fallback to any common item if this rarity has no items
             for fallback_rarity in ['common', 'uncommon', 'rare', 'very_rare', 'legendary', 'artifact']:
                 fallback_items = items_by_rarity.get(fallback_rarity, [])
                 if fallback_items:
-                    item = random.choice(fallback_items)
+                    item = _choose_item(fallback_items)
                     selected_items.append(item)
                     break
     
     return selected_items
 
 
-def _get_items_by_rarity() -> dict:
+def _choose_item(items: list):
+    """A random item. All versions of a magic item, such as each +1 weapon, count as one."""
+    family = random.choice(sorted({item.family or item.name for item in items}))
+    return random.choice([item for item in items if (item.family or item.name) == family])
+
+
+def _get_items_by_rarity(queryset=None) -> dict:
     """
     Get all items organized by rarity.
     
@@ -130,7 +137,10 @@ def _get_items_by_rarity() -> dict:
     }
     
     # Collect all Item-based objects (Item, Weapon, Armor, Consumable, MagicItem)
-    all_items = list(srd_items(Item.objects.filter(rarity__in=items_by_rarity.keys())))
+    # except priceless ones: a magic item without a price
+    queryset = Item.objects.all() if queryset is None else queryset
+    all_items = list(srd_items(queryset.filter(rarity__in=items_by_rarity.keys()))
+                     .exclude(is_magical=True, cost_cp=None, value=0))
     
     # Organize by rarity
     for item in all_items:

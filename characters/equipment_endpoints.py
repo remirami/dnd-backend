@@ -7,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from characters.models import CharacterItem
+from core.srd_content import find_starting_gear
 
 
 def add_equipment_endpoints_to_viewset(cls):
@@ -160,8 +161,7 @@ def add_equipment_endpoints_to_viewset(cls):
                 pack_data = get_equipment_pack(pack_name)
                 
                 if pack_data:
-                    items_to_add.extend(pack_data['items'])
-                    
+                    # The pack counts as one item, which has the weight of what's in it
                     # Create the Pack Item itself so it shows on character sheet
                     try:
                         # Calculate value/weight estimates or just create placeholder
@@ -207,7 +207,7 @@ def add_equipment_endpoints_to_viewset(cls):
             
             try:
                 # Try to find the item
-                item = Item.objects.filter(name__iexact=item_name).first()
+                item = find_starting_gear(item_name)
                 if not item:
                     # If this is ammunition, auto-create under Adventuring Gear
                     if any(ammo_kw in item_name.lower() for ammo_kw in ['arrow', 'bolt', 'bullet', 'needle']):

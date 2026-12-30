@@ -303,6 +303,8 @@ class CombatActionMixin:
         
         # Roll healing based on potion type (Standard 5e formulas)
         lower_name = item_name.lower()
+        if 'healing' not in lower_name:
+            return Response({"error": f"{item_name} can't be used in a fight yet."}, status=status.HTTP_400_BAD_REQUEST)
         if 'supreme' in lower_name:
             heal_amount = sum(random.randint(1, 4) for _ in range(10)) + 20
         elif 'superior' in lower_name:
@@ -328,7 +330,12 @@ class CombatActionMixin:
         
         # Consume from inventory if character owns this item
         if user_part.character:
-            ci = user_part.character.character_items.filter(item__name__icontains='potion').first()
+            tier = next((t for t in ('supreme', 'superior', 'greater') if t in lower_name), None)
+            potions = user_part.character.character_items.filter(item__name__icontains='healing', item__consumable__isnull=False)
+            if tier:
+                ci = potions.filter(item__name__icontains=tier).first()
+            else:
+                ci = potions.exclude(item__name__iregex='supreme|superior|greater').first()
             if ci:
                 if ci.quantity > 1:
                     ci.quantity -= 1

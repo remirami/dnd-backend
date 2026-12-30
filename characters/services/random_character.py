@@ -18,7 +18,7 @@ from characters.models import (
 from characters.serializers import CharacterSerializer
 from characters.starting_equipment import get_equipment_pack, get_starting_equipment_for_class
 from characters.starting_spells import get_spell_selection_requirements
-from core.srd_content import srd_backgrounds, srd_species
+from core.srd_content import find_starting_gear, srd_backgrounds, srd_species
 from items.models import Item, ItemCategory
 from spells.models import Spell
 
@@ -137,17 +137,6 @@ def calculate_starting_gold(background: CharacterBackground | None = None) -> in
         if base is not None:
             return base + random.randint(0, 5)
     return random.randint(10, 20)
-
-
-ITEM_NAME_ALIASES = {
-    'leather': 'Leather Armor',
-    'scale mail': 'Scale Mail',
-    'chain mail': 'Chain Mail',
-    'plate': 'Plate Armor',
-    'hand axe': 'Handaxe',
-    'crossbow bolt': 'Crossbow Bolts',
-    'arrow': 'Arrows',
-}
 
 
 def calculate_preview_ac(
@@ -601,7 +590,7 @@ def create_random_character(
                 pack_name = opt_data['pack']
                 pack_data = get_equipment_pack(pack_name)
                 if pack_data:
-                    items_to_add.extend(pack_data.get('items', []))
+                    # The pack counts as one item, which has the weight of what's in it
                     try:
                         gear_cat, _ = ItemCategory.objects.get_or_create(name="Adventuring Gear")
                         Item.objects.get_or_create(
@@ -635,11 +624,7 @@ def create_random_character(
         if 'choice' in item_name.lower():
             continue
 
-        item_obj = Item.objects.filter(name__iexact=item_name).first()
-        if not item_obj:
-            alias = ITEM_NAME_ALIASES.get(item_name.lower())
-            if alias:
-                item_obj = Item.objects.filter(name__iexact=alias).first()
+        item_obj = find_starting_gear(item_name)
 
         if item_obj:
             existing_item = CharacterItem.objects.filter(

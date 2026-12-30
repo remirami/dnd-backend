@@ -8,6 +8,8 @@ import re
 
 from django.db.models import Q
 
+from items.srd_items import RENAMED_ITEMS
+
 SPECIES = ['Dragonborn', 'Dwarf', 'Elf', 'Gnome', 'Goliath', 'Halfling', 'Human', 'Orc', 'Tiefling']
 BACKGROUNDS = ['Acolyte', 'Criminal', 'Sage', 'Soldier']
 FEATS = [
@@ -24,6 +26,8 @@ NON_SRD_ITEMS = [
     'Dwarven Revolving Musket', 'Elven Dueling Blade', 'Granite Fist', 'Hand Trebuchet', 'Joining Dirks',
     'Khopesh', 'Light Pick', 'Pneumatic War Pick', 'Shashka', 'Shotel', 'Stone Rake', 'Temple Sword', 'Whipsaw',
     'Wormsilk Net', 'Wormsilk Whip', 'Wrist Knife',
+    # Older names, for where the item under its official name was there already
+    *RENAMED_ITEMS,
 ]
 
 
@@ -42,6 +46,29 @@ def srd_backgrounds(queryset):
 
 def srd_feats(queryset):
     return queryset.filter(_named(FEATS))
+
+
+# Starting equipment uses names from the 2014 rules
+STARTING_GEAR = {
+    'leather': 'Leather Armor',
+    'plate': 'Plate Armor',
+    'hand axe': 'Handaxe',
+    'arrow': 'Arrows',
+    'crossbow bolt': 'Bolts',
+    'sling bullet': 'Sling Bullets',
+    'blowgun needle': 'Needles',
+    'arcane focus': 'Arcane Focus (Crystal)',
+    'druidic focus': 'Druidic Focus (Sprig of Mistletoe)',
+    'holy symbol': 'Holy Symbol (Amulet)',
+}
+
+
+def find_starting_gear(name):
+    """The ordinary item that a new character gets for this name, or None."""
+    from items.models import Item
+    ordinary = Item.objects.filter(is_magical=False)
+    names = [STARTING_GEAR.get(name.lower()), name]
+    return next((item for n in names if n and (item := ordinary.filter(name__iexact=n).first())), None)
 
 
 def srd_items(queryset):

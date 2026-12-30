@@ -3,6 +3,7 @@ Inventory Management Utilities
 
 Handles equipment, weight tracking, and item effects.
 """
+import re
 
 from items.models import Weapon
 
@@ -126,7 +127,7 @@ def can_equip_item(character, item, slot):
     
     else:
         # Other items and Magic items can go in any equipment slot
-        valid_slots = ['main_hand', 'off_hand', 'armor', 'ring', 'ring_2', 'amulet', 'boots', 'gloves', 'helmet', 'cloak', 'belt']
+        valid_slots = ['main_hand', 'off_hand', 'armor', 'ring', 'ring_2', 'amulet', 'boots', 'gloves', 'helmet', 'cloak', 'belt', 'eyes', 'other']
         if slot not in valid_slots and slot != 'inventory':
             return False, f"Item cannot be equipped in {slot}"
     
@@ -151,6 +152,30 @@ def can_equip_item(character, item, slot):
              return False, "Cannot equip to off-hand while holding two-handed weapon"
     
     return True, None
+
+
+ACCESSORY_WORDS = {
+    'ring': r'rings?',
+    'amulet': r'amulet|necklace|pendant|periapt|medallion|brooch|scarab|talisman',
+    'boots': r'boots?|shoes?|slippers',
+    'gloves': r'gloves?|gauntlets?|bracers',
+    'helmet': r'helmet|helm|crown|circlet|hat|headband',
+    'cloak': r'cloak|cape|mantle|robe|wings',
+    'belt': r'belt',
+    'eyes': r'eyes|goggles',
+}
+
+
+def accessory_slot(item):
+    """Where a worn item goes, or None if it's held in the hand."""
+    if hasattr(item, 'weapon_type') or hasattr(item, 'weapon'):
+        return None
+    # "Boots of Striding and Springing" are boots, "Ring of X-ray Vision" is a ring: the first word counts
+    found = [(match.start(), slot) for slot, words in ACCESSORY_WORDS.items()
+             if (match := re.search(rf'\b(?:{words})\b', item.name.lower()))]
+    if found:
+        return min(found)[1]
+    return 'other' if item.item_type == 'wondrous item' else None
 
 
 def equip_item(character, item, slot='main_hand'):
@@ -194,25 +219,17 @@ def equip_item(character, item, slot='main_hand'):
             slot = 'armor'
     elif slot == 'main_hand':
         # Check for accessories based on item name
-        item_name_lower = item.name.lower()
-        if 'amulet' in item_name_lower or 'necklace' in item_name_lower or 'pendant' in item_name_lower:
-            slot = 'amulet'
-        elif 'ring' in item_name_lower:
+        accessory = accessory_slot(item)
+        if accessory == 'ring':
             # Use ring_2 if ring slot is already occupied
             ring_taken = CharacterItem.objects.filter(
                 character=character,
                 equipment_slot='ring',
                 is_equipped=True
-            ).exists()
+            ).exclude(id=char_item.id).exists()
             slot = 'ring_2' if ring_taken else 'ring'
-        elif 'boot' in item_name_lower or 'shoe' in item_name_lower:
-            slot = 'boots'
-        elif 'glove' in item_name_lower or 'gauntlet' in item_name_lower:
-            slot = 'gloves'
-        elif 'helmet' in item_name_lower or 'helm' in item_name_lower or 'crown' in item_name_lower or 'circlet' in item_name_lower:
-            slot = 'helmet'
-        elif 'cloak' in item_name_lower or 'cape' in item_name_lower or 'mantle' in item_name_lower:
-            slot = 'cloak'
+        elif accessory:
+            slot = accessory
         elif hasattr(item, 'weapon_type') and not item.two_handed:
             # item is already a Weapon subclass object (downcast earlier)
             # One-handed weapon: auto-route to off_hand if main_hand is already occupied
@@ -299,11 +316,12 @@ def equip_item(character, item, slot='main_hand'):
     # ────────────────────────────────────────────────────────────────────────
     
     # Unequip any item currently in this slot
-    CharacterItem.objects.filter(
-        character=character,
-        equipment_slot=slot,
-        is_equipped=True
-    ).exclude(id=char_item.id).update(is_equipped=False)
+    if slot != 'other':
+        CharacterItem.objects.filter(
+            character=character,
+            equipment_slot=slot,
+            is_equipped=True
+        ).exclude(id=char_item.id).update(is_equipped=False)
     
     # Equip the item
     char_item.is_equipped = True

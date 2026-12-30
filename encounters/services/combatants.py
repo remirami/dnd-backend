@@ -273,12 +273,12 @@ def typical_hero(class_name, level, name=None):
 
 def _weapon_options(character, fighter, classes, modifiers, proficiency):
     """(routines, bonus attacks) with the weapons that the character has equipped."""
-    magic = fighter.get_magic_item_bonuses()
     chosen = {str(o) for f in character.features.all() for o in (f.selection or [])}
     held = {slot: fighter.get_equipped_weapon(slot) for slot in ('main_hand', 'two_handed', 'off_hand')}
     attacks = max(_extra_attacks(classes), fighter._calculate_attacks_per_action())
 
     def option(weapon, count, adds_ability=True):
+        magic = fighter.get_magic_item_bonuses(weapon)
         ranged = 'ranged' in weapon.weapon_type
         if weapon.finesse or classes.get('monk'):
             ability = max(modifiers['STR'], modifiers['DEX'])

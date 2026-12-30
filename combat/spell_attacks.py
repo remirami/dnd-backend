@@ -4,7 +4,7 @@ import re
 
 from combat.condition_effects import evaluate_attack_roll_conditions, is_auto_critical
 from combat.environmental_effects import calculate_cover_ac_bonus, get_lighting_attack_modifier
-from combat.srd_casting import spellcasting_modifier, true_strike_is_ranged
+from combat.srd_casting import casting_weapon, spellcasting_modifier, true_strike_is_ranged
 from combat.srd_class_features import attack_advantage, is_elusive, is_quarry, missed, spell_dc_bonus, sundering_bonus
 from combat.utils import calculate_attack_roll, calculate_damage, roll_d20
 
@@ -55,7 +55,9 @@ def critical_dice(formula):
 def _attack_bonus(caster, spell_name):
     """(ability modifier, proficiency bonus, other bonuses)"""
     if caster.character:
-        weapon_bonus = caster.get_magic_item_bonuses()['to_hit'] if spell_name == 'true strike' else 0
+        weapon_bonus = 0
+        if spell_name == 'true strike':
+            weapon_bonus = caster.get_magic_item_bonuses(casting_weapon(caster))['to_hit']
         return spellcasting_modifier(caster), caster.character.proficiency_bonus, weapon_bonus
     enemy = caster.resolve_enemy()
     bonus = getattr(getattr(enemy, 'stats', None), 'spell_attack_bonus', None)

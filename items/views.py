@@ -1,3 +1,4 @@
+from django.db.models import Case, Q, When
 from rest_framework import viewsets
 
 from core.permissions import IsStaffOrReadOnly
@@ -22,6 +23,15 @@ class ItemCategoryViewSet(viewsets.ModelViewSet):
     permission_classes = [IsStaffOrReadOnly]
 
 
+def _ordinary_or_magical(queryset, request):
+    """
+    Ordinary weapons and armor, or with ?is_magical=true the magic ones.
+
+    Character creation lists these as starting equipment, so magic ones have to be asked for.
+    """
+    return queryset.filter(is_magical=request.query_params.get('is_magical', '').lower() == 'true')
+
+
 class ItemPropertyViewSet(viewsets.ModelViewSet):
     """API endpoint for item properties"""
     queryset = ItemProperty.objects.all()
@@ -36,16 +46,17 @@ class ItemViewSet(viewsets.ModelViewSet):
     permission_classes = [IsStaffOrReadOnly]
     
     def get_queryset(self):
-        queryset = Item.objects.all()
+        queryset = Item.objects.select_related('category', 'magicitem').prefetch_related('properties')
         if self.action == 'list':
             queryset = srd_items(queryset)
         search = self.request.query_params.get('search', None)
         category = self.request.query_params.get('category', None)
         rarity = self.request.query_params.get('rarity', None)
+        item_type = self.request.query_params.get('item_type', None)
         is_magical = self.request.query_params.get('is_magical', None)
         
         if search:
-            queryset = queryset.filter(name__icontains=search)
+            queryset = queryset.filter(Q(name__icontains=search) | Q(family__icontains=search))
         if category:
             queryset = queryset.filter(category__name__icontains=category)
         if rarity:
@@ -53,6 +64,15 @@ class ItemViewSet(viewsets.ModelViewSet):
         if is_magical is not None:
             queryset = queryset.filter(is_magical=is_magical.lower() == 'true')
         
+        if item_type:
+            queryset = queryset.filter(item_type=item_type)
+        if search:
+            # The item itself comes before its magic versions
+            return queryset.annotate(match=Case(
+                When(name__iexact=search, then=0),
+                When(name__istartswith=search, then=1),
+                default=2,
+            )).order_by('is_magical', 'match', 'name')
         return queryset.order_by('name')
 
 
@@ -66,7 +86,7 @@ class WeaponViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = Weapon.objects.all()
         if self.action == 'list':
-            queryset = srd_items(queryset)
+            queryset = _ordinary_or_magical(srd_items(queryset), self.request)
         weapon_type = self.request.query_params.get('weapon_type', None)
         category = self.request.query_params.get('category', None)  # 'simple' or 'martial'
         finesse = self.request.query_params.get('finesse', None)
@@ -97,7 +117,7 @@ class ArmorViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = Armor.objects.all()
         if self.action == 'list':
-            queryset = srd_items(queryset)
+            queryset = _ordinary_or_magical(srd_items(queryset), self.request)
         armor_type = self.request.query_params.get('armor_type', None)
         
         if armor_type:

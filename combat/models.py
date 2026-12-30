@@ -1273,7 +1273,7 @@ class CombatParticipant(models.Model):
             ability_mod = self.get_ability_modifier('STR')
 
         prof_bonus = self.get_proficiency_bonus()
-        magic_bonuses = self.get_magic_item_bonuses() if hasattr(self, 'get_magic_item_bonuses') else {'to_hit': 0, 'to_damage': 0}
+        magic_bonuses = self.get_magic_item_bonuses(weapon) if hasattr(self, 'get_magic_item_bonuses') else {'to_hit': 0, 'to_damage': 0}
         total_bonus = ability_mod + prof_bonus + magic_bonuses.get('to_hit', 0)
 
         # Archery Fighting Style (+2 for ranged weapons)
@@ -1822,8 +1822,13 @@ class CombatParticipant(models.Model):
             self.spell_uses_remaining = {}
             self.save()
     
-    def get_magic_item_bonuses(self):
-        """Get bonuses from equipped magic items"""
+    def get_magic_item_bonuses(self, weapon=None):
+        """
+        Get bonuses from equipped magic items.
+
+        A magic weapon's bonus to hit and damage only counts for attacks with that weapon, so
+        attacks have to pass the weapon they use.
+        """
         if not self.character:
             return {
                 'to_hit': 0,
@@ -1846,7 +1851,7 @@ class CombatParticipant(models.Model):
             character=self.character,
             is_equipped=True,
             item__magicitem__isnull=False
-        ).select_related('item__magicitem')
+        ).select_related('item__magicitem', 'item__weapon')
         
         has_armor = bool(get_equipped_armor(self.character))
         has_shield = bool(get_equipped_shield(self.character))
@@ -1860,8 +1865,10 @@ class CombatParticipant(models.Model):
             if 'bracers of defense' in magic_item.name.lower() and (has_armor or has_shield):
                 continue
 
-            bonuses['to_hit'] += magic_item.bonus_to_hit
-            bonuses['to_damage'] += magic_item.bonus_to_damage
+            other_weapon = hasattr(char_item.item, 'weapon') and char_item.item_id != getattr(weapon, 'pk', None)
+            if not other_weapon:
+                bonuses['to_hit'] += magic_item.bonus_to_hit
+                bonuses['to_damage'] += magic_item.bonus_to_damage
             bonuses['to_ac'] += magic_item.bonus_to_ac
             bonuses['to_saves'] += magic_item.bonus_to_saves
         

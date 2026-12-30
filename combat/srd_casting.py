@@ -60,18 +60,18 @@ def _cantrip_tier(caster):
     return get_cantrip_multiplier(caster.character.level if caster.character else 1)
 
 
-def _weapon(caster):
+def casting_weapon(caster):
     return caster.get_equipped_weapon('main_hand') or caster.get_equipped_weapon('two_handed')
 
 
 def true_strike_is_ranged(caster):
-    return (getattr(_weapon(caster), 'range_normal', None) or 0) > 5
+    return (getattr(casting_weapon(caster), 'range_normal', None) or 0) > 5
 
 
 def special_range(caster, spell_name):
     """The range of the two cantrips whose range isn't fixed."""
     if spell_name == 'true strike':
-        return f'{_weapon(caster).range_normal} feet' if true_strike_is_ranged(caster) else 'Touch'
+        return f'{casting_weapon(caster).range_normal} feet' if true_strike_is_ranged(caster) else 'Touch'
     # Spare the Dying: 15 feet, doubled with each cantrip upgrade
     from combat.subclasses import _get_subclass_name, _has_feature_named
     distance = 15 * 2 ** (_cantrip_tier(caster) - 1)
@@ -83,7 +83,7 @@ def special_range(caster, spell_name):
 def true_strike_damage(caster, caster_level):
     """A weapon attack with the spellcasting modifier, and extra radiant dice at higher levels."""
     from combat.spell_rules import get_cantrip_multiplier
-    dice = getattr(_weapon(caster), 'damage_dice', '') or '1d4'
+    dice = getattr(casting_weapon(caster), 'damage_dice', '') or '1d4'
     extra = get_cantrip_multiplier(caster_level) - 1
     return {
         'damage_string': f'{dice}{spellcasting_modifier(caster):+d}',

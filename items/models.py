@@ -46,9 +46,17 @@ class Item(models.Model):
     category = models.ForeignKey(ItemCategory, on_delete=models.SET_NULL, null=True, blank=True)
     weight = models.DecimalField(max_digits=6, decimal_places=2, default=0, help_text="Weight in pounds")
     value = models.IntegerField(default=0, help_text="Value in gold pieces")
+    cost_cp = models.PositiveIntegerField(
+        null=True, blank=True, help_text="Exact cost in copper pieces (empty = no set price)")
     rarity = models.CharField(max_length=20, choices=RARITY_CHOICES, default='common')
     is_magical = models.BooleanField(default=False)
     requires_attunement = models.BooleanField(default=False)
+    attunement_by = models.CharField(max_length=100, blank=True, help_text="Who can attune, e.g. 'a Paladin'")
+    item_type = models.CharField(max_length=30, blank=True, db_index=True, help_text="e.g. 'ring', 'wand', 'ammunition'")
+    family = models.CharField(
+        max_length=100, blank=True, help_text="The item this is a version of, e.g. 'Flame Tongue'")
+    base_item = models.CharField(
+        max_length=100, blank=True, help_text="The ordinary weapon or armor it's made from, e.g. 'Longsword'")
     
     # Properties (many-to-many for items like versatile weapons)
     properties = models.ManyToManyField(ItemProperty, blank=True, related_name='items')
@@ -154,6 +162,7 @@ class MagicItem(Item):
     """Magic items with special properties"""
     attunement_required = models.BooleanField(default=False)
     charges = models.IntegerField(null=True, blank=True, help_text="Number of charges (null = unlimited)")
+    recharge = models.CharField(max_length=20, blank=True, help_text="Charges regained at dawn, e.g. '1d6 + 1'")
     charges_per_day = models.IntegerField(default=0, help_text="Charges regained per day")
     spell_effect = models.TextField(blank=True, help_text="Spell effect description")
     bonus_to_hit = models.IntegerField(default=0, help_text="Bonus to attack rolls")

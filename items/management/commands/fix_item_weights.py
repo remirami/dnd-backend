@@ -16,7 +16,7 @@ class Command(BaseCommand):
             'Chain Shirt': 20,
             'Scale Mail': 45,
             'Breastplate': 20,
-            'Half Plate': 40,
+            'Half Plate Armor': 40,
             'Ring Mail': 40,
             'Chain Mail': 55,
             'Splint': 60,

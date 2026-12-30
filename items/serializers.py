@@ -26,11 +26,20 @@ class ItemSerializer(serializers.ModelSerializer):
         many=True, queryset=ItemProperty.objects.all(), write_only=True, required=False
     )
     rarity_display = serializers.CharField(source='get_rarity_display', read_only=True)
+    magic = serializers.SerializerMethodField()
     
     class Meta:
         model = Item
         fields = '__all__'
     
+    def get_magic(self, item):
+        """The bonuses and charges of a magic item, which can be a weapon or armor as well."""
+        magic = getattr(item, 'magicitem', item)
+        if not isinstance(magic, MagicItem):
+            return None
+        return {field: getattr(magic, field) for field in (
+            'bonus_to_hit', 'bonus_to_damage', 'bonus_to_ac', 'bonus_to_saves', 'charges', 'recharge')}
+
     def create(self, validated_data):
         property_ids = validated_data.pop('property_ids', [])
         item = Item.objects.create(**validated_data)

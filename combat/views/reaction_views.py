@@ -225,7 +225,7 @@ class CombatReactionMixin:
             proficiency = True
         
         # Get magic item bonuses
-        magic_bonuses = attacker.get_magic_item_bonuses()
+        magic_bonuses = attacker.get_magic_item_bonuses(equipped_weapon)
         
         attack_total, attack_breakdown = calculate_attack_roll(
             roll, ability_mod, proficiency_bonus, proficiency, magic_bonuses['to_hit']
