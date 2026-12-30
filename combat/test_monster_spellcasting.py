@@ -16,7 +16,7 @@ def always(name):
 
 def hero_rolls(number):
     """The die that a target rolls for its first save against a spell."""
-    return mock.patch('combat.views.combat_action_views.roll_d20', return_value=(number, str(number)))
+    return mock.patch('combat.spell_casting.roll_d20', return_value=(number, str(number)))
 
 
 class MonsterCastingCase(MonsterFightCase):
