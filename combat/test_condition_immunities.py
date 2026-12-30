@@ -68,7 +68,7 @@ class ImmunityInCombatTests(SaveAndConditionTestCase):
         self.hero.character.save()
 
     def use_feature(self, feature, target=None):
-        with patch('combat.views.combat_action_views.roll_d20', return_value=(1, '1')):
+        with patch('combat.feature_actions.roll_d20', return_value=(1, '1')):
             response = self.client.post(f'/api/combat/sessions/{self.session.id}/use_feature/', {
                 'participant_id': self.hero.id, 'feature_name': feature, 'target_id': target and target.id,
             }, format='json')
