@@ -4,7 +4,7 @@ import { test as base, expect, type APIRequestContext, type Page } from '@playwr
 
 const SESSIONS = 'http://localhost:8000/api/combat/sessions/';
 
-type Action = { attack_name: string; description: string; damage_amount: number | null };
+type Action = { attack_name: string; description: string; hit: boolean | null; damage_amount: number | null };
 
 /** One hero against one monster, on the real website and the real backend. */
 class Fight {
@@ -343,9 +343,9 @@ test('a rogue dodges uncannily, takes aim and trips their enemy', async ({ page,
   await page.getByRole('button', { name: /Shortsword/ }).first().click();
   const attack = async () => (await fight.actions()).find((a) => /Shortsword/.test(a.attack_name));
   await expect.poll(async () => !!(await attack())).toBeTruthy();
-  const { description } = (await attack())!;
+  const { description, hit } = (await attack())!;
   expect(description).toContain('Steady Aim');
-  expect(description).toMatch(/MISS|Trip: (made|failed) the DEX save/i);
+  if (hit) expect(description).toMatch(/Trip: (made|failed) the DEX save/i); // a miss trips nobody
 });
 
 test('a monk starts and ends the vibrations of a Quivering Palm', async ({ page, startFight }) => {
