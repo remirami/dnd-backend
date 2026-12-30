@@ -6,10 +6,6 @@ line-length = 120
 # Assume Python 3.11
 target-version = "py311"
 
-exclude = [
-    "characters/views_append.py",
-]
-
 [lint]
 select = [
     "E",
