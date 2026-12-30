@@ -5,7 +5,7 @@ import re
 from combat.condition_effects import evaluate_attack_roll_conditions, is_auto_critical
 from combat.environmental_effects import calculate_cover_ac_bonus, get_lighting_attack_modifier
 from combat.srd_casting import spellcasting_modifier, true_strike_is_ranged
-from combat.srd_class_features import attack_advantage, is_elusive, missed, spell_dc_bonus, sundering_bonus
+from combat.srd_class_features import attack_advantage, is_elusive, is_quarry, missed, spell_dc_bonus, sundering_bonus
 from combat.utils import calculate_attack_roll, calculate_damage, roll_d20
 
 # Spells whose attack is made by what they summon
@@ -232,11 +232,10 @@ def roll_spell_attack(session, caster, target, kind, spell_name):
 
 def curse_damage(caster, target, critical):
     """What Hex, Hunter's Mark and spells such as Bestow Curse add to every attack roll that hits."""
-    from combat.views.combat_action_views import _is_quarry
     from combat.lasting_spells import damage_added
     parts = damage_added(caster, target, critical)
     for spell, damage_type in (('hex', 'necrotic'), ("hunter's mark", 'force')):
-        if caster.has_buff(spell) and _is_quarry(caster, target, spell):
+        if caster.has_buff(spell) and is_quarry(caster, target, spell):
             # Foe Slayer (Ranger level 20)
             character = caster.character
             foe_slayer = (spell == "hunter's mark" and caster.uses_srd_5_2() and character.level >= 20

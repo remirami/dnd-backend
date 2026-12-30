@@ -84,8 +84,8 @@ class MixedDamageTests(MonsterFightCase):
     def test_attack_endpoint_splits_types_too(self):
         self.resist('poison', 'immunity')
         spider = self.monster('Giant Spider', initiative=20)
-        with patch('combat.views.combat_action_views.random.randint', return_value=4), \
-                patch('combat.views.combat_action_views.roll_d20', return_value=(19, '19')):
+        with patch('combat.weapon_attacks.random.randint', return_value=4), \
+                patch('combat.weapon_attacks.roll_d20', return_value=(19, '19')):
             response = self.client.post(f'/api/combat/sessions/{self.session.pk}/attack/', {
                 'attacker_id': spider.pk, 'target_id': self.hero.pk, 'attack_name': 'Bite'}, format='json')
         self.assertEqual(response.status_code, 200, response.data)

@@ -162,9 +162,9 @@ class SpellCombatTests(APITestCase):
         self.assertTrue(self.caster.has_buff('hex'))
         self.assertFalse(self.target.has_buff('hex'))
         self.assertTrue(self.caster.is_concentrating)
-        from combat.views.combat_action_views import _is_quarry
-        self.assertTrue(_is_quarry(self.caster, self.target, 'hex'))
-        self.assertFalse(_is_quarry(self.caster, self.bystander, 'hex'))
+        from combat.srd_class_features import is_quarry
+        self.assertTrue(is_quarry(self.caster, self.target, 'hex'))
+        self.assertFalse(is_quarry(self.caster, self.bystander, 'hex'))
 
     def test_befuddlement_stops_spellcasting(self):
         self.assertEqual(self.highest('Befuddlement').data['damage'], 120)

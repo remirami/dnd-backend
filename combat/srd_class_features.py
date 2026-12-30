@@ -40,6 +40,15 @@ TURN_FLAGS = (
     'quivering_palm_ready', 'hurl_ready', 'legendary_spent',
 )
 
+# Where a caster keeps the creature that it marked or cursed
+QUARRY_KEYS = {"hunter's mark": 'hunters_mark_target_id', 'hex': 'hex_target_id'}
+
+
+def is_quarry(attacker, target, spell):
+    """Whether the attacker's mark or curse is on this target. One without a target counts for all."""
+    marked = (attacker.feature_uses or {}).get(QUARRY_KEYS[spell])
+    return marked is None or marked == target.id
+
 
 class FeatureError(Exception):
     """Why a feature can't be used now, in words for the player."""
@@ -277,8 +286,7 @@ def attack_advantage(attacker, target):
         if attacker.combat_session.current_round <= studied['until']:
             reasons.append('Studied Attacks')
     if has(attacker, 'Precise Hunter') and attacker.has_buff("hunter's mark"):
-        from combat.views.combat_action_views import _is_quarry
-        if _is_quarry(attacker, target, "hunter's mark"):
+        if is_quarry(attacker, target, "hunter's mark"):
             reasons.append('Precise Hunter')
     return reasons
 

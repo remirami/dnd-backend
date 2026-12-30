@@ -135,7 +135,7 @@ class MonsterActionTests(MonsterFightCase):
 
     def test_attack_endpoint_inflicts_condition_without_save(self):
         bear = self.monster('Brown Bear', initiative=20)
-        with patch('combat.views.combat_action_views.roll_d20', return_value=(15, '15')):
+        with patch('combat.weapon_attacks.roll_d20', return_value=(15, '15')):
             response = self.client.post(f'/api/combat/sessions/{self.session.id}/attack/', {
                 'attacker_id': bear.id, 'target_id': self.hero.id, 'attack_name': 'Claw',
             }, format='json')
