@@ -168,7 +168,7 @@ test("a Giant Spider's web restrains, and its bite deals two types of damage", a
   await fight.endTurnsUntil(async () => {
     webbed ||= (await fight.heroConditions()).includes('restrained');
     return webbed && (await fight.actions()).some((a) => /piercing and poison damage/.test(a.description));
-  });
+  }, 25); // the web can miss, and then only recharges on a 5 or 6: in 10 turns, 1 in 100 fights went without
 });
 
 test('an Adult Red Dragon breathes fire and casts spells, Fireball only once', async ({ startFight }) => {
