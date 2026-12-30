@@ -1,4 +1,5 @@
 """The items to browse: each one once, with its versions, and whether it works in fights."""
+from combat.potions import EFFECTS, IN_PART
 from core.srd_content import srd_items
 
 from .models import Item
@@ -13,7 +14,7 @@ KINDS_BY_CATEGORY = {'Weapon': 'weapon', 'Armor': 'armor', 'Tool': 'tool', 'Magi
 # Magic items that do everything they say in a fight. Others with a bonus do part of it.
 WORKING_FAMILIES = {
     'Weapon', 'Armor', 'Shield', 'Mithral Armor', 'Cloak of Protection', 'Ring of Protection', 'Bracers of Defense',
-    'Belt of Giant Strength', 'Potion of Healing', 'Amulet of Health', 'Gauntlets of Ogre Power',
+    'Belt of Giant Strength', 'Amulet of Health', 'Gauntlets of Ogre Power',
     'Headband of Intellect',
 }
 WORKING_ITEMS = {f'Ioun Stone ({stone})' for stone in (
@@ -28,6 +29,8 @@ def in_fights(name, family, is_magical, is_equipment, has_bonus):
 
     None for ordinary items, which have nothing to explain.
     """
+    if name in EFFECTS:
+        return 'part' if name in IN_PART else 'all'
     if not is_magical:
         return 'none' if name in USED_IN_FIGHTS else None
     if family in WORKING_FAMILIES or name in WORKING_ITEMS:

@@ -6,6 +6,7 @@ from encounters.serializers import EncounterEnemySerializer, EncounterSerializer
 
 from .class_resources import by_level
 from .models import CombatAction, CombatLog, CombatParticipant, CombatSession, EnvironmentalEffect, ParticipantPosition
+from .potions import is_gaseous
 from .sorcery import TWINNED_SPELLS
 
 
@@ -28,6 +29,10 @@ class CombatParticipantSerializer(serializers.ModelSerializer):
         """Add computed fields"""
         data = super().to_representation(instance)
         data['speed'] = instance.speed
+        data['temp_hp'] = instance.temporary_hp
+        data['is_gaseous'] = is_gaseous(instance)
+        if instance.character and (data.get('character') or {}).get('stats'):
+            data['character']['stats']['strength_modifier'] = instance.get_ability_modifier('STR')
         data['movement_remaining'] = instance.movement_remaining
         data['dashed_this_turn'] = bool(instance.feature_uses and instance.feature_uses.get('dash_active'))
         data['is_disengaged'] = bool(instance.feature_uses and instance.feature_uses.get('disengaged'))
@@ -72,10 +77,10 @@ class CombatParticipantSerializer(serializers.ModelSerializer):
         # The same for spells that go on, such as Searing Smite. A spell that gives a condition shows as that condition
         from combat.lasting_spells import effects_on, repeatable_spell
         for effect in effects_on(instance):
-            if not effect['conditions'] and effect['name'].lower() not in existing_cond_names:
+            if not effect['conditions'] and not effect.get('gives') and effect['name'].lower() not in existing_cond_names:
                 conds.append({
                     'name': effect['name'], 'description': f"Under the effect of {effect['name']}.",
-                    'is_buff': bool(effect.get('heal')), 'source': effect['name'], 'caster_id': effect['caster'],
+                    'is_buff': bool(effect.get('heal') or effect.get('potion')), 'source': effect['name'], 'caster_id': effect['caster'],
                 })
         data['conditions'] = conds
         data['repeatable_spell'] = repeatable_spell(instance)

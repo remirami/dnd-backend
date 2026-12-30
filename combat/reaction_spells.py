@@ -126,7 +126,8 @@ def resolve_dispel_magic(
     ability = get_spellcasting_ability(caster)
     ability_mod = caster.get_ability_modifier(ability)
 
-    active_buffs = list(target.get_active_buffs())
+    # A potion's effect isn't a spell, so it can't be dispelled
+    active_buffs = [buff for buff in target.get_active_buffs() if not buff.get('potion')]
     dispelled_spells = []
     log_messages = []
 

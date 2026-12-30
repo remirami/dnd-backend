@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from combat import lasting_spells
 from combat import srd_class_features as class_features
 from combat import srd_class_triggers as class_triggers
+from combat.potions import is_gaseous
 from combat.battlefield import get_attack_cover
 from combat.combat_ai import _roll_damage_parts, _split_half
 from combat.condition_effects import (
@@ -83,6 +84,7 @@ class WeaponAttack:
         else:
             self._miss()
         self._record()
+        lasting_spells.reveal(self.attacker)
         return self._response()
 
     def _choose_attack(self):
@@ -150,6 +152,8 @@ class WeaponAttack:
 
         if not self.attacker.is_active:
             return self._refuse("Attacker is not active")
+        if is_gaseous(self.attacker):
+            return self._refuse(f"{self.attacker.get_name()} is a cloud of mist and can't attack.")
 
         if self.attacker.is_incapacitated():
             return self._refuse(f"{self.attacker.get_name()} is {self.attacker.get_incapacitating_condition()} and cannot take actions.")
@@ -1233,7 +1237,8 @@ class WeaponAttack:
         enfeebled = min(lasting_spells.damage_lost(self.attacker), max(0, self.damage_amount - sum(
             amount for amount, _ in self.typed_damage + self.extra_damage)))
         if enfeebled:
-            riders.append((-enfeebled, None, 'Ray of Enfeeblement'))
+            riders.append((-enfeebled, None, 'Ray of Enfeeblement' if lasting_spells.affected_by(
+                self.attacker, 'ray of enfeeblement') else 'Potion of Diminution'))
         if self.brutal_strikes:
             riders.append((class_features.brutal_strike_damage(self.attacker, self.critical), None, 'Brutal Strike'))
         for rider_amount, rider_type, rider_name in riders:

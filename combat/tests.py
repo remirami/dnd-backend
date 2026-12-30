@@ -6,8 +6,9 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from bestiary.models import Enemy, EnemyStats
-from characters.models import Character, CharacterClass, CharacterRace, CharacterStats
+from characters.models import Character, CharacterClass, CharacterItem, CharacterRace, CharacterStats
 from encounters.models import Encounter, EncounterEnemy
+from items.models import Consumable
 
 from .models import CombatParticipant, CombatSession
 
@@ -795,8 +796,10 @@ class CombatItemAndFeatureTests(TestCase):
             is_active=False
         )
 
-    def test_use_item_potion_heals_self_and_consumes_action(self):
-        """Drinking a healing potion heals the drinker and consumes action"""
+    def test_use_item_potion_heals_self_as_a_bonus_action(self):
+        """Drinking a healing potion heals the drinker and takes a Bonus Action"""
+        potion = Consumable.objects.create(name='Potion of Healing', consumable_type='potion')
+        CharacterItem.objects.create(character=self.paladin_part.character, item=potion)
         response = self.client.post(
             f'/api/combat/sessions/{self.session.id}/use_item/',
             {
@@ -807,8 +810,8 @@ class CombatItemAndFeatureTests(TestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.paladin_part.refresh_from_db()
-        self.assertTrue(self.paladin_part.action_used)
-        self.assertEqual(self.paladin_part.attacks_remaining, 0)
+        self.assertTrue(self.paladin_part.bonus_action_used)
+        self.assertFalse(self.paladin_part.action_used)
         self.assertGreater(self.paladin_part.current_hp, 10)
 
     def test_use_item_cannot_heal_enemy(self):

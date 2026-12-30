@@ -11,6 +11,7 @@ import random
 import re
 
 from combat import monster_spells, spell_walls
+from combat.lasting_spells import reveal
 from combat.utils import roll_d20
 
 
@@ -1274,6 +1275,7 @@ def _execute_special_action(session, attacker, targets, action_obj):
         )
     except Exception:
         pass
+    reveal(attacker)
 
     return {
         'type': 'special_action',
@@ -1533,6 +1535,7 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
         attacker.feature_uses['cooldowns'][attack_name] = curr_r + attack['cooldown_rounds']
     fields_to_update.append('feature_uses')
     attacker.save(update_fields=fields_to_update)
+    reveal(attacker)
 
     return result
 

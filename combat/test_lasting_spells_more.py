@@ -238,8 +238,8 @@ class MoreLastingSpellTests(LastingSpellCase):
 
     def test_holy_aura_protects_the_casters_side(self):
         self.cast('Holy Aura', targets=[self.caster])
-        self.assertTrue(lasting_spells.save_helped(self.caster))
-        self.assertFalse(lasting_spells.save_helped(self.target))
+        self.assertTrue(lasting_spells.save_helped(self.caster, 'WIS'))
+        self.assertFalse(lasting_spells.save_helped(self.target, 'WIS'))
         self.assertTrue(self.hit_with(self.target, self.caster, is_melee=True)[1])
         with saves(False), mock.patch.object(CombatParticipant, 'is_undead', return_value=True):
             note = lasting_spells.holy_aura_blinds(self.session, self.target, self.caster, True)

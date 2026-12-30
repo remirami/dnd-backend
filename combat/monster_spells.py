@@ -331,7 +331,8 @@ def _harm(session, caster, foes, friends, spell, power):
             return None
         return Plan(spell, 78, near[:1], None, None)
     if name == 'dispel magic':
-        blessed = [t for t in _in_reach(caster, foes, rule) if t.get_active_buffs()]
+        blessed = [t for t in _in_reach(caster, foes, rule) if any(
+            not buff.get('potion') for buff in t.get_active_buffs())]
         return Plan(spell, 0.4 * power, blessed[:1], None, None) if blessed else None
     if name in HIDES:
         if caster.current_hp >= AFRAID * caster.max_hp:

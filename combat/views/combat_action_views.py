@@ -10,7 +10,7 @@ from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from combat import lasting_spells
+from combat import lasting_spells, potions
 from combat.feature_actions import FeatureUse
 from combat.models import CombatAction, CombatParticipant, CombatSession
 from combat.serializers import CombatActionSerializer, CombatParticipantSerializer, CombatSessionSerializer
@@ -254,122 +254,13 @@ class CombatActionMixin:
 
     @action(detail=True, methods=['post'])
     def use_item(self, request, pk=None):
-        """
-        Use an item/consumable in combat (e.g. Potion of Healing).
-        Standard 5e: Consumes Action, heals drinker or target ally.
-        """
-        session = self.get_object()
-        if session.status != 'active':
-            return Response({"error": "Combat is not active"}, status=status.HTTP_400_BAD_REQUEST)
-        
-        participant_id = request.data.get('participant_id')
-        target_id = request.data.get('target_id')
-        item_name = request.data.get('item_name', 'Potion of Healing')
-        
-        try:
-            user_part = session.participants.get(id=participant_id)
-        except CombatParticipant.DoesNotExist:
-            return Response({"error": "Participant not found"}, status=status.HTTP_404_NOT_FOUND)
-        
-        is_thief = hasattr(user_part, 'is_thief') and user_part.is_thief()
-        use_fast_hands = bool(request.data.get('as_bonus_action') or (is_thief and (user_part.action_used or request.data.get('use_fast_hands'))))
+        """Drink a potion, or give it to an ally within 5 feet, as a Bonus Action"""
+        return potions.use_potion(self.get_object(), request.data)
 
-        if use_fast_hands:
-            if not is_thief and not (user_part.feature_uses and user_part.feature_uses.get('has_fast_hands')):
-                return Response({"error": "Only Thief Rogues with Fast Hands can use items as a bonus action."}, status=status.HTTP_400_BAD_REQUEST)
-            if user_part.bonus_action_used:
-                return Response({"error": f"{user_part.get_name()} has already used their bonus action this turn."}, status=status.HTTP_400_BAD_REQUEST)
-        else:
-            if user_part.action_used or user_part.attacks_remaining <= 0:
-                if is_thief and not user_part.bonus_action_used:
-                    use_fast_hands = True
-                else:
-                    return Response({"error": f"{user_part.get_name()} has already used their action this turn."}, status=status.HTTP_400_BAD_REQUEST)
-        
-        # Target defaults to self
-        if not target_id or int(target_id) == user_part.id:
-            target = user_part
-        else:
-            try:
-                target = session.participants.get(id=target_id)
-            except CombatParticipant.DoesNotExist:
-                target = user_part
-        
-        # Validate target
-        if target.participant_type == 'enemy':
-            return Response({"error": "Cannot use beneficial supplies on a hostile enemy."}, status=status.HTTP_400_BAD_REQUEST)
-        if target.current_hp <= 0 and target.death_save_failures >= 3:
-            return Response({"error": "Target is deceased. Simple potions cannot revive the dead."}, status=status.HTTP_400_BAD_REQUEST)
-        
-        # Roll healing based on potion type (Standard 5e formulas)
-        lower_name = item_name.lower()
-        if 'healing' not in lower_name:
-            return Response({"error": f"{item_name} can't be used in a fight yet."}, status=status.HTTP_400_BAD_REQUEST)
-        if 'supreme' in lower_name:
-            heal_amount = sum(random.randint(1, 4) for _ in range(10)) + 20
-        elif 'superior' in lower_name:
-            heal_amount = sum(random.randint(1, 4) for _ in range(8)) + 8
-        elif 'greater' in lower_name:
-            heal_amount = sum(random.randint(1, 4) for _ in range(4)) + 4
-        else:
-            # Standard Potion of Healing: 2d4 + 2
-            heal_amount = random.randint(1, 4) + random.randint(1, 4) + 2
-            
-        old_hp = target.current_hp
-        target.heal(heal_amount)
-        actual_healed = target.current_hp - old_hp
-        
-        # Consume Action or Bonus Action (Fast Hands)
-        if use_fast_hands:
-            user_part.bonus_action_used = True
-            user_part.save(update_fields=['bonus_action_used'])
-        else:
-            user_part.action_used = True
-            user_part.attacks_remaining = 0
-            user_part.save(update_fields=['action_used', 'attacks_remaining'])
-        
-        # Consume from inventory if character owns this item
-        if user_part.character:
-            tier = next((t for t in ('supreme', 'superior', 'greater') if t in lower_name), None)
-            potions = user_part.character.character_items.filter(item__name__icontains='healing', item__consumable__isnull=False)
-            if tier:
-                ci = potions.filter(item__name__icontains=tier).first()
-            else:
-                ci = potions.exclude(item__name__iregex='supreme|superior|greater').first()
-            if ci:
-                if ci.quantity > 1:
-                    ci.quantity -= 1
-                    ci.save(update_fields=['quantity'])
-                else:
-                    ci.delete()
-        
-        # Log action
-        action_prefix = "Fast Hands (Bonus Action): " if use_fast_hands else ""
-        desc = (
-            f"{action_prefix}{user_part.get_name()} drinks a {item_name}, restoring {heal_amount} HP."
-            if user_part.id == target.id else
-            f"{action_prefix}{user_part.get_name()} administers a {item_name} to {target.get_name()}, restoring {heal_amount} HP."
-        )
-        combat_action = CombatAction.objects.create(
-            combat_session=session,
-            actor=user_part,
-            target=target,
-            action_type='item',
-            attack_name=item_name,
-            damage_amount=heal_amount,
-            hit=True,
-            round_number=session.current_round,
-            turn_number=session.current_turn_index,
-            description=desc
-        )
-        
-        return Response({
-            "message": desc,
-            "heal_amount": heal_amount,
-            "actual_healed": actual_healed,
-            "target_hp": target.current_hp,
-            "action": CombatActionSerializer(combat_action).data
-        })
+    @action(detail=True, methods=['post'])
+    def end_gaseous_form(self, request, pk=None):
+        """Turn back from the mist of a Potion of Gaseous Form, as a Bonus Action"""
+        return potions.end_gaseous_form(self.get_object(), request.data)
 
     @action(detail=True, methods=['post'])
     def use_feature(self, request, pk=None):

@@ -381,6 +381,36 @@ test('a monk starts and ends the vibrations of a Quivering Palm', async ({ page,
   await expect.poll(() => said(/ends the vibrations of Quivering Palm in Ogre/)).toBe(true);
 });
 
+test('potions are drunk from the inventory with a Bonus Action', async ({ page, startFight }) => {
+  const fight = await startFight('Brown Bear', data().drinker);
+  const drink = async (potion: string) => {
+    await page.getByRole('button', { name: /Consumables/ }).click();
+    await page.getByRole('button', { name: `Drink ${potion}` }).click();
+  };
+  await page.getByRole('button', { name: /Consumables \(3\)/ }).click();
+  await expect(page.getByText('Strength 29', { exact: true })).toBeVisible();
+  await expect(page.getByText('Potion of Climbing')).toHaveCount(0); // does nothing in a fight
+  await page.getByRole('button', { name: /Consumables \(3\)/ }).click();
+
+  await drink('Potion of Giant Strength (Storm)');
+  await expect(page.getByText('now has a Strength of 29').first()).toBeVisible();
+  let hero = await fight.heroState();
+  expect(hero.bonus_action_used).toBe(true);
+  expect(hero.action_used).toBe(false);
+  expect(hero.character.stats.strength_modifier).toBe(9);
+  await page.getByRole('button', { name: /Consumables \(2\)/ }).click();
+  await expect(page.getByRole('button', { name: 'Drink Potion of Healing' })).toBeDisabled();
+
+  await fight.endTurn();
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await drink('Potion of Gaseous Form');
+  await expect.poll(async () => (await fight.heroState()).is_gaseous).toBe(true);
+  await fight.endTurn();
+  await page.getByRole('button', { name: /End mist form/ }).click();
+  await expect.poll(async () => (await fight.heroState()).is_gaseous).toBe(false);
+});
+
 test('the setup page suggests a fight, rates it and starts it', async ({ page, playwright }) => {
   const { token, heroes, monsters } = data();
   const api = await playwright.request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } });

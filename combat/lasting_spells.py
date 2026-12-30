@@ -357,6 +357,8 @@ def _take_off(creature, effect):
 
 def _in_force(creature, effect, casters, session):
     """Whether an effect is still there: not dispelled, not over, and the caster still concentrates."""
+    if effect.get('gaseous') and creature.current_hp <= 0:
+        return False
     if effect['until'] and session.current_round > effect['until']:
         return False
     if effect['concentration'] and not _still_concentrating(casters.get(effect['caster']), effect['spell']):
@@ -431,6 +433,33 @@ def on_damage(creature):
                  f"{creature.get_name()} {text} as it takes damage: {effect['name']} {'ends' if saved else 'goes on'}.")
 
 
+def is_hidden(creature):
+    """Whether it's invisible in a way that ends when it attacks, deals damage or casts a spell."""
+    return creature.has_buff('invisibility') or affected_by(creature, 'potion of invisibility')
+
+
+def reveal(creature):
+    """The creature attacked or cast a spell: end its invisibility, unless it's of a kind that stays."""
+    if not is_hidden(creature):
+        return
+    session = creature.combat_session
+    spell = creature.get_buff('invisibility') or {}
+    creature.remove_buff('invisibility')
+    for effect in [e for e in effects_on(creature) if e['spell'] in ('invisibility', 'potion of invisibility')]:
+        _take_off(creature, effect)
+    still = creature.has_buff('greater invisibility') or any('invisible' in e['conditions'] for e in effects_on(creature)) \
+        or creature.condition_applications.filter(condition__name__iexact='invisible', removed_at__isnull=True).exists()
+    if not still:
+        creature.conditions.remove(*creature.conditions.filter(name__iexact='invisible'))
+    _log(session, creature, f'{creature.get_name()} is no longer invisible.' if not still else
+         f"{creature.get_name()}'s Invisibility ends.")
+    # Nothing is left to concentrate on once it has ended for everyone
+    caster = creature if spell.get('caster_id') == creature.pk else session.participants.filter(pk=spell.get('caster_id')).first()
+    if caster and caster.is_concentrating and _clean(caster.concentration_spell) == 'invisibility' and not any(
+            other.has_buff('invisibility') for other in session.participants.exclude(pk=creature.pk)):
+        lose_concentration(caster)
+
+
 def _save_against(session, creature, effect):
     saved, text = roll_save(creature, effect['ability'], effect['dc'])
     line = f"{creature.get_name()} {text} against {effect['name']}"
@@ -470,7 +499,7 @@ def dispel(target, slot_level, ability_modifier):
     """Dispel Magic on a creature: end the spells on it. Returns their names and the lines for the log."""
     from combat.utils import roll_d20
     ended, lines = [], []
-    for effect in list(effects_on(target)):
+    for effect in [e for e in effects_on(target) if not e.get('potion')]:
         level = _rule(effect['spell']).get('base_level') or 1
         total = None if slot_level >= level else roll_d20()[0] + ability_modifier
         if total is None or total >= 10 + level:
@@ -1282,16 +1311,22 @@ def _in_holy_aura(creature):
                for area in _areas_named(creature.combat_session, 'holy aura'))
 
 
-def save_helped(creature):
-    """Whether a lasting spell gives the creature advantage on its saves."""
-    return _in_holy_aura(creature)
+def save_helped(creature, ability):
+    """Whether a lasting spell or a potion gives the creature advantage on this kind of save."""
+    from combat.potions import is_gaseous
+    ability = (ability or '').upper()
+    return (
+        (ability == 'DEX' and creature.has_buff('haste'))
+        or (ability == 'STR' and creature.has_buff('enlarge/reduce'))
+        or (ability in ('STR', 'DEX', 'CON') and is_gaseous(creature))
+        or _in_holy_aura(creature))
 
 
 def save_hindered(creature, ability):
     """Whether a lasting spell gives it disadvantage on this kind of save."""
     ability = (ability or '').upper()
     return any(
-        effect.get('choice') == ability or (effect['spell'] == 'ray of enfeeblement' and ability == 'STR')
+        (effect.get('size') == 'smaller' and ability == 'STR') or effect.get('choice') == ability or (effect['spell'] == 'ray of enfeeblement' and ability == 'STR')
         for effect in effects_on(creature))
 
 
@@ -1318,8 +1353,10 @@ def attack_hindered(attacker, target, is_melee):
 
 
 def damage_lost(attacker):
-    """What Ray of Enfeeblement takes off a damage roll."""
-    return random.randint(1, 8) if affected_by(attacker, 'ray of enfeeblement') else 0
+    """What Ray of Enfeeblement and shrinking take off a damage roll."""
+    from combat.potions import size_change
+    lost = random.randint(1, 8) if affected_by(attacker, 'ray of enfeeblement') else 0
+    return lost + (random.randint(1, 4) if size_change(attacker) == 'smaller' else 0)
 
 
 def damage_added(attacker, target, critical):

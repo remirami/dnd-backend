@@ -15,7 +15,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from bestiary.models import Condition
-from characters.models import Character, CharacterClass, CharacterRace, CharacterStats
+from characters.models import Character, CharacterClass, CharacterItem, CharacterRace, CharacterStats
 from combat.models import CombatParticipant, CombatSession
 from combat.subclasses import (
     apply_champion_survivor,
@@ -37,6 +37,7 @@ from combat.subclasses import (
     trigger_dark_ones_blessing,
 )
 from combat.utils import calculate_ability_check
+from items.models import Consumable
 
 
 class SubclassSpecializationTests(APITestCase):
@@ -413,10 +414,14 @@ class SubclassSpecializationTests(APITestCase):
     # 5. Rogue — Thief (Fast Hands)
     # -----------------------------------------------------------------------
 
-    def test_thief_fast_hands_use_item_bonus_action(self):
-        """Thief Rogue can use a potion as a bonus action without spending their action."""
+    def test_thief_uses_a_potion_as_a_bonus_action(self):
+        """Like anyone else in SRD 5.2, a Thief drinks a potion without spending their action."""
         thief_char = self._create_character('Shadow', self.rogue_class, level=3, subclass='Thief')
         thief_p = self._create_participant('Shadow', character=thief_char, hp=10, max_hp=30)
+        potion = Consumable.objects.create(name='Potion of Healing', consumable_type='potion')
+        CharacterItem.objects.create(character=thief_char, item=potion)
+        self.session.current_turn_index = list(self.session.get_initiative_order()).index(thief_p)
+        self.session.save()
 
         url = f"/api/combat/sessions/{self.session.id}/use_item/"
         response = self.client.post(url, {
@@ -430,7 +435,6 @@ class SubclassSpecializationTests(APITestCase):
         self.assertTrue(thief_p.bonus_action_used)
         self.assertFalse(thief_p.action_used)
         self.assertGreater(thief_p.attacks_remaining, 0)
-        self.assertIn("Fast Hands (Bonus Action)", response.data['message'])
 
     def test_thief_fast_hands_cunning_action(self):
         """Thief Rogue can use Cunning Action with 'Use an Object'."""
