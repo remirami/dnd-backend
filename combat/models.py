@@ -1424,6 +1424,11 @@ class CombatParticipant(models.Model):
         base += speed_bonus(self)
         if self.has_buff('longstrider'):
             base += 10
+        if self.has_buff('haste'):
+            base *= 2
+        from combat.potions import is_gaseous
+        if is_gaseous(self):
+            base = 10
 
         # 5e Moving a Grappled Creature: Speed is halved unless target is 2+ sizes smaller
         if self.is_grappling:
@@ -1620,7 +1625,14 @@ class CombatParticipant(models.Model):
         return "Unknown"
     
     def get_ability_modifier(self, ability):
-        """Get ability modifier for a given ability (STR, DEX, etc.)"""
+        """Get ability modifier for a given ability (STR, DEX, etc.), with what a potion does to it"""
+        modifier = self._own_ability_modifier(ability)
+        if ability == 'STR':
+            from combat.potions import strength_modifier
+            return strength_modifier(self, modifier)
+        return modifier
+
+    def _own_ability_modifier(self, ability):
         if self.character and hasattr(self.character, 'stats'):
             stats = self.character.stats
             ability_map = {
@@ -1878,7 +1890,10 @@ class CombatParticipant(models.Model):
         """Get list of active buffs stored on this participant."""
         if not isinstance(self.feature_uses, dict):
             return []
-        return self.feature_uses.get('active_buffs', [])
+        buffs = self.feature_uses.get('active_buffs', [])
+        from combat.potions import given_buffs
+        names = {buff.get('name', '').lower() for buff in buffs}
+        return buffs + [buff for buff in given_buffs(self) if buff['name'].lower() not in names]
 
     def has_buff(self, buff_name):
         """Check if participant has a specific active buff (case-insensitive)."""
@@ -2264,10 +2279,12 @@ class CombatParticipant(models.Model):
                     'actual_damage': actual_damage,
                 }
 
-        if not was_resisted and self.has_buff('warding bond'):
+        from combat.potions import resistance_from
+        source = 'Warding Bond' if self.has_buff('warding bond') else resistance_from(self, dtype_name)
+        if not was_resisted and source:
             actual_damage = amount // 2
             info = {
-                'type': 'resistance', 'source': 'Warding Bond', 'damage_type': dtype_name,
+                'type': 'resistance', 'source': source, 'damage_type': dtype_name,
                 'original_damage': amount, 'actual_damage': actual_damage,
             }
 
@@ -3008,6 +3025,9 @@ class CombatParticipant(models.Model):
                 match = re.search(r'fly\s+(\d+)\s*ft', speed_str)
                 if match:
                     return int(match.group(1))
+        from combat.potions import flies, is_gaseous
+        if is_gaseous(self) or (flies(self) and not self.has_buff('fly')):
+            return self.speed
         # Check active buff/spell like Fly
         if hasattr(self, 'has_buff') and self.has_buff('fly'):
             return 60
@@ -3026,7 +3046,8 @@ class CombatParticipant(models.Model):
                     return True
             if self.has_trait('hover'):
                 return True
-        return False
+        from combat.potions import flies, is_gaseous
+        return flies(self) or is_gaseous(self)
 
     def can_fly(self) -> bool:
         """Check if participant has an active fly speed."""

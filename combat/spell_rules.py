@@ -1755,6 +1755,10 @@ def apply_buff_to_target(caster, target, spell_name, spell_level=1):
     if temp_hp > 0:
         if not isinstance(target.feature_uses, dict):
             target.feature_uses = {}
+        # Damage takes these away first
+        if target.temporary_hp < temp_hp:
+            target.temporary_hp = temp_hp
+            target.save(update_fields=['feature_uses'])
         current_temp = target.feature_uses.get('temp_hp', 0)
         if current_temp < temp_hp:
             target.feature_uses['temp_hp'] = temp_hp

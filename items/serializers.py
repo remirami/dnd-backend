@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from combat.potions import effect_text
+
 from .catalog import in_fights, price
 from .models import Armor, Consumable, Item, ItemCategory, ItemProperty, MagicItem, Weapon
 
@@ -30,6 +32,7 @@ class ItemSerializer(serializers.ModelSerializer):
     magic = serializers.SerializerMethodField()
     price = serializers.SerializerMethodField()
     in_fights = serializers.SerializerMethodField()
+    drink = serializers.SerializerMethodField()
     
     class Meta:
         model = Item
@@ -51,6 +54,10 @@ class ItemSerializer(serializers.ModelSerializer):
         is_equipment = isinstance(item, (Weapon, Armor)) or hasattr(item, 'weapon') or hasattr(item, 'armor')
         has_bonus = any(magic.get(f'bonus_to_{kind}') for kind in ('hit', 'damage', 'ac', 'saves'))
         return in_fights(item.name, item.family, item.is_magical, is_equipment, has_bonus)
+
+    def get_drink(self, item):
+        """What drinking it does in a fight, or None if that isn't possible."""
+        return effect_text(item.name)
 
     def create(self, validated_data):
         property_ids = validated_data.pop('property_ids', [])

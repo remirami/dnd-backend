@@ -31,7 +31,7 @@ from characters.models import (  # noqa: E402
     CharacterSpell,
     CharacterStats,
 )
-from items.models import Weapon  # noqa: E402
+from items.models import Item, Weapon  # noqa: E402
 from spells.models import Spell  # noqa: E402
 
 # Fights save at the same time. SQLite refuses a transaction that reads first and then has to wait to write,
@@ -107,6 +107,9 @@ druid = srd_hero('Tough Dara', 'druid', wisdom=16)
 rogue = srd_hero('Tough Rowan', 'rogue', dexterity=16)
 monk = srd_hero('Tough Mika', 'monk', level=17, dexterity=20, wisdom=16)
 grant_feature(monk, {'name': 'Quivering Palm', 'description': '-'}, 'Monk')  # from the Open Hand subclass
+drinker = srd_hero('Tough Vera', 'fighter', strength=10)
+for name in ('Potion of Giant Strength (Storm)', 'Potion of Gaseous Form', 'Potion of Healing', 'Potion of Climbing'):
+    CharacterItem.objects.create(character=drinker, item=Item.objects.get(name=name))
 shortsword = Weapon.objects.get(name='Shortsword')
 CharacterItem.objects.create(character=rogue, item=shortsword, is_equipped=True, equipment_slot='main_hand')
 
@@ -125,6 +128,7 @@ CharacterStats.objects.create(character=planned_hero, hit_points=30, max_hit_poi
     'objectCaster': object_caster.pk,
     'druid': druid.pk,
     'rogue': rogue.pk,
+    'drinker': drinker.pk,
     'monk': monk.pk,
     'monsters': dict(Enemy.objects.values_list('name', 'pk')),
 }))

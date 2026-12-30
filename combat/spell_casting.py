@@ -17,6 +17,7 @@ from characters.models import CharacterSpell
 from characters.spell_management import can_cast_spell
 from combat import lasting_spells
 from combat import srd_class_features as class_features
+from combat.potions import is_gaseous
 from combat.aoe_utils import AOE_SPELL_TEMPLATES
 from combat.battlefield import get_attack_cover
 from combat.combat_ai import _split_half
@@ -147,7 +148,18 @@ class SpellCast:
         self.combat_actions = []
 
     def resolve(self):
-        """Play out the spell. A step that returns a response ends it there."""
+        """Play out the spell. Casting any spell ends invisibility that isn't of the kind that stays."""
+        response = self._play_out()
+        if response.status_code == status.HTTP_200_OK and self.was_hidden and self.clean_spell_name not in (
+                'invisibility', 'greater invisibility'):
+            self.caster.refresh_from_db()
+            lasting_spells.reveal(self.caster)
+            if 'session' in response.data:
+                response.data['session'] = self._session_data()
+        return response
+
+    def _play_out(self):
+        """The steps of a spell. One that returns a response ends it there."""
         for step in (
             self._read_request,
             self._check_caster,
@@ -256,6 +268,9 @@ class SpellCast:
 
         if not self.caster.is_active:
             return self._refuse("Caster is not active")
+        if is_gaseous(self.caster):
+            return self._refuse(f"{self.caster.get_name()} is a cloud of mist and can't cast spells.")
+        self.was_hidden = lasting_spells.is_hidden(self.caster)
 
         if self.caster.is_incapacitated():
             return self._refuse(f"{self.caster.get_name()} is {self.caster.get_incapacitating_condition()} and cannot take actions.")

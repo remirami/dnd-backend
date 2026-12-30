@@ -241,6 +241,10 @@ def is_condition_immune(participant, condition_name, is_magical: bool = True):
     if is_immune_to(participant, clean_cond):
         return True
 
+    from combat.potions import is_gaseous
+    if clean_cond == 'prone' and is_gaseous(participant):
+        return True
+
     # Heroism: immune to frightened
     if clean_cond in ['frightened']:
         if hasattr(participant, 'has_buff') and participant.has_buff('heroism'):

@@ -150,17 +150,17 @@ class OfficialItemsTest(APITestCase):
         self.assertFalse([item for item in select_random_items(12, 300) if item.rarity == 'artifact'])
 
     def test_drinking_a_healing_potion_keeps_the_other_potions(self):
-        for name in ('Potion of Speed', 'Potion of Healing (Greater)', 'Potion of Healing'):
+        for name in ('Potion of Climbing', 'Potion of Healing (Greater)', 'Potion of Healing'):
             CharacterItem.objects.create(character=self.hero, item=Item.objects.get(name=name))
         hero = self.fighter()
         url = f'/api/combat/sessions/{hero.combat_session_id}/use_item/'
-        answer = self.client.post(url, {'participant_id': hero.id, 'item_name': 'Potion of Speed'})
+        answer = self.client.post(url, {'participant_id': hero.id, 'item_name': 'Potion of Climbing'})
         self.assertEqual(answer.status_code, 400)
         answer = self.client.post(url, {'participant_id': hero.id, 'item_name': 'Potion of Healing (Greater)'})
         self.assertEqual(answer.status_code, 200, answer.content)
         self.assertGreaterEqual(answer.json()['heal_amount'], 8)
         left = set(CharacterItem.objects.filter(character=self.hero).values_list('item__name', flat=True))
-        self.assertEqual(left, {'Potion of Speed', 'Potion of Healing'})
+        self.assertEqual(left, {'Potion of Climbing', 'Potion of Healing'})
 
     def test_browsing_shows_each_item_once_with_its_versions(self):
         with self.assertNumQueries(1):
@@ -194,4 +194,4 @@ class OfficialItemsTest(APITestCase):
         self.assertEqual(item('Dragon Orb')['price'], 'Priceless')
         self.assertEqual(item('Quarterstaff')['price'], '2 SP')
         self.assertEqual(item('Staff of the Magi')['price'], '200,000 GP')
-        self.assertEqual(item('Potion of Speed')['in_fights'], 'none')
+        self.assertEqual(item('Potion of Climbing')['in_fights'], 'none')
