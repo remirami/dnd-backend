@@ -435,6 +435,29 @@ test('a Flame Tongue burns once it is lit, and a ring resists the chosen damage'
   expect(await burned()).toBe(true);
 });
 
+test('a fighter casts Fireball from a wand, and paralyzes with another', async ({ page, startFight }) => {
+  const fight = await startFight('Ogre', data().wandBearer);
+  await fight.letMonsterComeClose();
+  await page.getByRole('button', { name: /Spellbook/ }).first().click();
+  const wand = page.getByRole('region', { name: 'Wand of Fireballs' });
+  await expect(wand).toContainText('7 / 7 charges');
+  await wand.getByRole('button', { name: /Fireball/ }).click();
+  await page.getByRole('button', { name: /Level 4 2 charges/ }).click();
+  await page.getByRole('button', { name: /Aim SPHERE/ }).click();
+  const ogre = page.getByText('Ogre', { exact: true }).last().locator('xpath=../../..');  // the token on the grid
+  await ogre.hover();
+  await ogre.click();
+  const fireball = async () => (await fight.actions()).some((a) => a.attack_name === 'Fireball' && /DC 15/.test(a.description));
+  await expect.poll(fireball).toBe(true);
+  expect((await fight.heroState()).item_spells[0].charges).toBe(5);
+
+  await fight.endTurn();
+  await ogre.click();
+  await page.getByRole('button', { name: /Paralyze/ }).click();
+  await expect.poll(async () => (await fight.actions()).some((a) => /aims their Wand of Paralysis: Ogre/.test(a.description))).toBe(true);
+  await expect(page.getByRole('button', { name: /Paralyze.*6\/7/ })).toBeDisabled();  // the action is used
+});
+
 test('the setup page suggests a fight, rates it and starts it', async ({ page, playwright }) => {
   const { token, heroes, monsters } = data();
   const api = await playwright.request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } });

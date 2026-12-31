@@ -4,7 +4,7 @@ from bestiary.serializers import ConditionSerializer, DamageTypeSerializer
 from characters.serializers import CharacterSerializer
 from encounters.serializers import EncounterEnemySerializer, EncounterSerializer
 
-from . import magic_gear
+from . import item_powers, item_spells, magic_gear
 from .class_resources import by_level
 from .models import CombatAction, CombatLog, CombatParticipant, CombatSession, EnvironmentalEffect, ParticipantPosition
 from .potions import is_gaseous
@@ -197,7 +197,9 @@ class CombatParticipantSerializer(serializers.ModelSerializer):
                             gear_entry['base_ac'] = a.base_ac
                     equipped_gear.append(gear_entry)
             data['equipped_gear'] = equipped_gear
-            data['item_powers'] = magic_gear.powers(instance)
+            data['item_powers'] = item_powers.powers(instance)
+            data['item_spells'] = item_spells.available(instance)
+            data['spell_attack_item_bonus'] = magic_gear.spell_attack_bonus(instance)
 
             # Class feature resources for characters
             feature_uses = instance.feature_uses or {}
@@ -671,6 +673,7 @@ class AttackRequestSerializer(serializers.Serializer):
 class SpellRequestSerializer(serializers.Serializer):
     """Serializer for spell casting requests"""
     caster_id = serializers.IntegerField()
+    item_id = serializers.IntegerField(required=False, allow_null=True)  # the wand or other item it's cast from
     target_id = serializers.IntegerField(required=False, allow_null=True)
     target_ids = serializers.ListField(child=serializers.IntegerField(), required=False, default=list)
     spell_name = serializers.CharField()

@@ -115,6 +115,10 @@ for name, slot in (('Flame Tongue Longsword', 'main_hand'), ('Ring of Resistance
     item = Item.objects.get(name=name)
     CharacterItem.objects.create(
         character=swordsman, item=item, is_equipped=True, is_attuned=item.requires_attunement, equipment_slot=slot)
+wand_bearer = srd_hero('Tough Wanda', 'fighter', strength=10)
+for name, slot in (('Wand of Fireballs', 'main_hand'), ('Wand of Paralysis', 'off_hand')):
+    CharacterItem.objects.create(
+        character=wand_bearer, item=Item.objects.get(name=name), is_equipped=True, is_attuned=True, equipment_slot=slot)
 shortsword = Weapon.objects.get(name='Shortsword')
 CharacterItem.objects.create(character=rogue, item=shortsword, is_equipped=True, equipment_slot='main_hand')
 
@@ -135,6 +139,7 @@ CharacterStats.objects.create(character=planned_hero, hit_points=30, max_hit_poi
     'rogue': rogue.pk,
     'drinker': drinker.pk,
     'swordsman': swordsman.pk,
+    'wandBearer': wand_bearer.pk,
     'monk': monk.pk,
     'monsters': dict(Enemy.objects.values_list('name', 'pk')),
 }))

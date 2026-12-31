@@ -711,6 +711,8 @@ class CharacterItem(models.Model):
     notes = models.TextField(blank=True)
     chosen_type = models.CharField(
         max_length=20, blank=True, help_text="The damage type that e.g. Armor of Resistance protects against")
+    spent = models.JSONField(
+        default=dict, blank=True, help_text="Charges and once-a-day powers used since dawn, see combat/item_charges.py")
     
     class Meta:
         unique_together = ['character', 'item', 'equipment_slot']

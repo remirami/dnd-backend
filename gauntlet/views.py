@@ -7,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from characters.models import Character
+from combat import item_charges
 from gauntlet.models import GauntletRun
 from gauntlet.serializers import (
     GauntletRunCreateSerializer,
@@ -124,6 +125,8 @@ class GauntletViewSet(viewsets.ModelViewSet):
                 run.save()
 
                 for hero in run.snapshot_heroes.all():
+                    if hero.character:
+                        item_charges.dawn(hero.character)
                     if hero.character and hasattr(hero.character, 'stats') and hero.character.stats:
                         stats = hero.character.stats
                         if stats.expended_spell_slots or stats.ki_points_used:
@@ -231,6 +234,8 @@ class GauntletViewSet(viewsets.ModelViewSet):
         run.save()
 
         for hero in run.snapshot_heroes.all():
+            if hero.character:
+                item_charges.dawn(hero.character)
             if hero.character and hasattr(hero.character, 'stats') and hero.character.stats:
                 stats = hero.character.stats
                 if stats.expended_spell_slots or stats.ki_points_used:
@@ -275,6 +280,8 @@ class GauntletViewSet(viewsets.ModelViewSet):
                 run.current_combat_session.save(update_fields=['status'])
 
             for hero in run.snapshot_heroes.all():
+                if hero.character:
+                    item_charges.dawn(hero.character)
                 if hero.character and hasattr(hero.character, 'stats') and hero.character.stats:
                     stats = hero.character.stats
                     if stats.expended_spell_slots or stats.ki_points_used:

@@ -1326,7 +1326,8 @@ def save_hindered(creature, ability):
     """Whether a lasting spell gives it disadvantage on this kind of save."""
     ability = (ability or '').upper()
     return any(
-        (effect.get('size') == 'smaller' and ability == 'STR') or effect.get('choice') == ability or (effect['spell'] == 'ray of enfeeblement' and ability == 'STR')
+        (effect.get('size') == 'smaller' and ability == 'STR') or effect.get('choice') == ability
+        or (effect['spell'] == 'ray of enfeeblement' and ability == 'STR') or ability in effect.get('weakens', ())
         for effect in effects_on(creature))
 
 

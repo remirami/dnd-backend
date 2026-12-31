@@ -15,6 +15,7 @@ from rest_framework.response import Response
 
 from bestiary.models import Enemy
 from characters.models import Character
+from combat import item_charges
 from combat.access import sessions_for, usable_characters
 from combat.models import CombatParticipant, CombatSession
 from combat.roster import (
@@ -104,6 +105,7 @@ class CombatSessionViewSet(
             'participants__character__character_items__item__weapon',
             'participants__character__character_items__item__armor',
             'participants__character__character_items__item__consumable',
+            'participants__character__character_items__item__magicitem',
             'participants__encounter_enemy',
             'participants__encounter_enemy__enemy',
             'participants__encounter_enemy__enemy__stats',
@@ -165,6 +167,8 @@ class CombatSessionViewSet(
     def perform_destroy(self, instance):
         # Reset spell slots / points for participants if deleted while active
         for participant in instance.participants.all():
+            if participant.character and instance.status in ('active', 'paused'):
+                item_charges.dawn(participant.character)
             if participant.character and hasattr(participant.character, 'stats') and participant.character.stats:
                 stats = participant.character.stats
                 if stats.expended_spell_slots or stats.ki_points_used or stats.sorcery_points_used or stats.created_spell_slots:
@@ -595,12 +599,15 @@ class CombatSessionViewSet(
                 status=status.HTTP_400_BAD_REQUEST
             )
         
+        was_fought = session.status != 'preparing'
         session.status = 'ended'
         session.ended_at = timezone.now()
         session.save()
 
         # Reset spell slots / points and combat feature resources for participating characters
         for participant in session.participants.all():
+            if participant.character and was_fought:
+                item_charges.dawn(participant.character)
             if participant.character and hasattr(participant.character, 'stats') and participant.character.stats:
                 stats = participant.character.stats
                 stats.expended_spell_slots = {}

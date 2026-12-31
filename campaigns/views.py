@@ -8,6 +8,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from characters.models import Character
+from combat import item_charges
 from combat.access import sessions_for
 from combat.models import CombatSession
 from core.permissions import OwnedParentMixin
@@ -621,6 +622,8 @@ class CampaignViewSet(viewsets.ModelViewSet):
                 
                 # TODO: Restore spell slots (would need class-specific logic)
                 # For now, we'll leave spell slots as-is
+
+                item_charges.dawn(char.character)
                 
                 char.save()
                 
