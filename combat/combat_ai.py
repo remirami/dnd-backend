@@ -10,7 +10,7 @@ Resolves an enemy's turn by:
 import random
 import re
 
-from combat import monster_spells, spell_walls
+from combat import magic_gear, monster_spells, spell_walls
 from combat.lasting_spells import reveal
 from combat.utils import roll_d20
 
@@ -1201,7 +1201,8 @@ def _execute_special_action(session, attacker, targets, action_obj):
         else:
             save_mod = target.get_save_modifier(ability) + target.get_aura_of_protection_bonus()
             save_mod -= random.randint(1, 4) if target.has_buff('bane') else 0
-            roll, _ = roll_d20(advantage=save_advantage(target, ability, attacker))
+            breath = magic_gear.is_dragon_breath(attacker, action_name)
+            roll, _ = roll_d20(advantage=save_advantage(target, ability, attacker, breath=breath))
             save_total, rescued = rescue_save(target, ability, roll, roll + save_mod, dc, inflicts)
             if rescued:
                 affected_summaries.append(rescued)
@@ -1372,9 +1373,12 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
     is_critical = (roll == 20)
     is_fumble = (roll == 1)
     target_ac = target.calculate_effective_ac() if hasattr(target, 'calculate_effective_ac') else (target.armor_class or 10)
+    target_ac += magic_gear.ranged_armor(target, not is_melee)
     hit = is_critical or (not is_fumble and attack_total >= target_ac)
     if hit and is_auto_critical(attacker, target, is_melee=is_melee):
         is_critical = True
+    if is_critical and magic_gear.softens_criticals(target):
+        is_critical = False
 
     # 5e Defensive Reaction: Shield spell (+5 AC turns hit into a miss)
     if hit and not is_critical and hasattr(target, 'can_use_reaction') and target.can_use_reaction() and not target.is_incapacitated():
@@ -1452,9 +1456,11 @@ def _execute_attack(session, attacker, target, attack, advantage=False):
             damage_amount = sum(amount for amount, _ in damage_parts)
             result['reaction'] = reaction
         new_hp = target.current_hp
+        target.shot = bool(action_obj and action_obj.attack_type == 'ranged_weapon')
         if damage_amount > 0:
             new_hp, conc_broken = target.take_damage(
                 damage_amount, damage_type=damage_parts[0][1], is_critical=is_critical, damage_parts=damage_parts)
+        target.shot = False
         target_killed = (new_hp <= 0)
         if getattr(target, 'last_undead_fortitude_triggered', False):
             result['undead_fortitude_triggered'] = True

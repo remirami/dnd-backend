@@ -10,7 +10,7 @@ import re
 from rest_framework import status
 from rest_framework.response import Response
 
-from combat import lasting_spells
+from combat import lasting_spells, magic_gear
 from combat import srd_class_features as class_features
 from combat import srd_class_triggers as class_triggers
 from combat.potions import is_gaseous
@@ -204,6 +204,7 @@ class WeaponAttack:
         self.resolved_enemy = self.attacker.resolve_enemy()
 
         self.matched_action = None
+        self.claws = None
 
     def _choose_hero_weapon(self):
         """The named weapon, or else the one in hand, or fists"""
@@ -267,6 +268,8 @@ class WeaponAttack:
             else:
                 self.damage_string = "1"
                 self.use_ability = 'STR'
+            self.claws = magic_gear.claws(self.attacker, self.damage_string)
+            self.damage_string = self.claws or self.damage_string
 
         self.ability_mod = self.attacker.get_ability_modifier(self.use_ability)
         self.damage_ability_mod = self.ability_mod
@@ -326,7 +329,8 @@ class WeaponAttack:
                 s_total = s_roll + save_mod
                 s_breakdown = f"Auto-fail ({cur_target.get_incapacitating_condition()})"
             else:
-                s_roll, s_breakdown = roll_d20()
+                s_roll, s_breakdown = roll_d20(advantage=magic_gear.helps_save(
+                    cur_target, breath=magic_gear.is_dragon_breath(self.attacker, self.matched_action.name)))
                 s_total = s_roll + save_mod
                 saved = (s_total >= save_dc)
 
@@ -542,12 +546,17 @@ class WeaponAttack:
                 if self.dist > long_range:
                     return self._refuse(f"{self.target.get_name()} is beyond weapon range ({self.dist} ft away, maximum range is {long_range} ft).")
                 if self.dist > normal_range:
-                    if hasattr(self.attacker, 'has_sharpshooter') and self.attacker.has_sharpshooter():
-                        pass  # Sharpshooter: Attacking at long range does not impose disadvantage
+                    if self._ignores_range_and_cover():
+                        pass
                     else:
                         self.disadvantage = True
                         if f"Long Range ({self.dist} ft > {normal_range} ft)" not in self.disadv_reasons:
                             self.disadv_reasons.append(f"Long Range ({self.dist} ft > {normal_range} ft)")
+
+    def _ignores_range_and_cover(self):
+        """Sharpshooter, and an Oathbow against its sworn enemy: no trouble with long range or partial cover"""
+        return self.attacker.has_sharpshooter() or magic_gear.is_sworn_enemy(
+            self.attacker, self.target, self.equipped_weapon)
 
     def _check_cover(self):
         """Work out cover, and refuse targets behind total cover"""
@@ -599,7 +608,7 @@ class WeaponAttack:
                 pass
 
         # 5e Sharpshooter: Ranged weapon attacks ignore half cover and three-quarters cover
-        if not self.is_melee and hasattr(self.attacker, 'has_sharpshooter') and self.attacker.has_sharpshooter():
+        if not self.is_melee and self._ignores_range_and_cover():
             self.cover_bonus = 0
             if self.target_cover_type in ['half', 'three_quarters']:
                 self.target_cover_type = 'none'
@@ -665,6 +674,13 @@ class WeaponAttack:
         for reason in class_features.attack_advantage(self.attacker, self.target):
             self.advantage = True
             self.adv_reasons.append(reason)
+
+        if not self.is_melee and magic_gear.is_sworn_enemy(self.attacker, self.target, self.equipped_weapon):
+            self.advantage = True
+            self.adv_reasons.append("Oathbow: sworn enemy")
+        elif magic_gear.forsakes_enemy(self.attacker, self.equipped_weapon):
+            self.disadvantage = True
+            self.disadv_reasons.append("Oathbow: its sworn enemy lives")
 
         # 5e Grappler Feat: Advantage on attack rolls against a creature you are grappling
         if self.attacker.has_grappler_feat() and self.target.grappled_by_id == self.attacker.id:
@@ -805,6 +821,9 @@ class WeaponAttack:
         """Bonuses to the attack roll from items, spells and features"""
         # Get magic item bonuses
         self.magic_bonuses = self.attacker.get_magic_item_bonuses(self.equipped_weapon)
+        more = magic_gear.to_hit(self.attacker, self.target, self.equipped_weapon)
+        self.magic_bonuses['to_hit'] += more
+        self.magic_bonuses['to_damage'] += more
         self.other_modifiers += self.magic_bonuses['to_hit']
 
         # 5e Bless buff: add +1d4 to attack rolls
@@ -902,6 +921,7 @@ class WeaponAttack:
 
         # Get target's effective AC (including armor, magic items, and cover)
         self.target_ac = self.target.calculate_effective_ac(cover_bonus=self.cover_bonus)
+        self.target_ac += magic_gear.ranged_armor(self.target, not self.is_melee)
 
         # Check if hit (incorporates expanded critical threshold, e.g. Champion Improved Critical 19-20 / 18-20)
         crit_threshold = self.attacker.get_critical_threshold() if hasattr(self.attacker, 'get_critical_threshold') else 20
@@ -936,6 +956,9 @@ class WeaponAttack:
 
         if self.hit and is_auto_critical(self.attacker, self.target, is_melee=self.is_melee):
             self.critical = True
+        if self.critical and magic_gear.softens_criticals(self.target):
+            self.critical = False
+            self.feature_notes.append('Adamantine Armor: no critical hit')
 
     def _apply_reactions(self):
         """Sanctuary, Cutting Words and Shield can still stop a hit"""
@@ -987,7 +1010,9 @@ class WeaponAttack:
         # Determine damage type
         if self.attacker.character:
             if self.equipped_weapon and getattr(self.equipped_weapon, 'damage_type', None):
-                self.attack_damage_type = self.equipped_weapon.damage_type
+                self.attack_damage_type = magic_gear.damage_type(self.attacker, self.target, self.equipped_weapon)
+            elif self.claws:
+                self.attack_damage_type = 'slashing'
             elif not self.equipped_weapon:
                 self.attack_damage_type = 'bludgeoning'
                 if class_features.has(self.attacker, 'Empowered Strikes'):
@@ -1234,6 +1259,10 @@ class WeaponAttack:
 
         riders = class_features.extra_hit_damage(self.attacker, self.target, self.critical, self.is_melee, self.use_ability)
         riders += lasting_spells.damage_added(self.attacker, self.target, self.critical)
+        self.beheaded = magic_gear.beheads(self.attacker, self.target, self.equipped_weapon, self.roll)
+        riders += magic_gear.damage_added(
+            self.attacker, self.target, self.equipped_weapon, self.critical, self.roll,
+            thrown=not self.is_melee, beheaded=self.beheaded)
         enfeebled = min(lasting_spells.damage_lost(self.attacker), max(0, self.damage_amount - sum(
             amount for amount, _ in self.typed_damage + self.extra_damage)))
         if enfeebled:
@@ -1254,8 +1283,12 @@ class WeaponAttack:
             # Each type is resisted on its own
             base = self.damage_amount - sum(amount for amount, _ in self.typed_damage + self.extra_damage)
             self.typed_damage = [(base, self.attack_damage_type), *self.typed_damage, *self.extra_damage]
+        self.target.shot = self.is_ranged_weapon_attack
+        if magic_gear.wielded(self.attacker, self.equipped_weapon) == 'Vorpal Sword':
+            self.target.pierced_type = 'slashing'
         self.hp_left, self.concentration_broken = self.target.take_damage(
             self.damage_amount, damage_type=self.attack_damage_type, is_critical=self.critical, damage_parts=self.typed_damage)
+        self.target.shot, self.target.pierced_type = False, None
         self.attack_resistance_info = getattr(self.target, 'last_resistance_info', None)
         self.damage_dealt, self.resistance_note = self.target.last_damage_dealt, self.target.resistance_note()
         if getattr(self.target, 'last_relentless_endurance_triggered', False):
@@ -1279,6 +1312,9 @@ class WeaponAttack:
         elif self.cunning_strikes:
             effect_notes.append('No Cunning Strike: this hit had no Sneak Attack')
         effect_notes += class_triggers.after_hit(self.session, self.attacker, self.target, self.critical, not self.equipped_weapon)
+        effect_notes += magic_gear.after_hit(
+            self.session, self.attacker, self.target, self.equipped_weapon, self.roll, self.beheaded)
+        self.hp_left = self.target.current_hp
         for effect_note in effect_notes:
             self.damage_breakdown += f" | {effect_note}"
         self.feature_notes += effect_notes

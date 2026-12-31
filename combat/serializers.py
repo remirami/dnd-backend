@@ -4,6 +4,7 @@ from bestiary.serializers import ConditionSerializer, DamageTypeSerializer
 from characters.serializers import CharacterSerializer
 from encounters.serializers import EncounterEnemySerializer, EncounterSerializer
 
+from . import magic_gear
 from .class_resources import by_level
 from .models import CombatAction, CombatLog, CombatParticipant, CombatSession, EnvironmentalEffect, ParticipantPosition
 from .potions import is_gaseous
@@ -196,6 +197,7 @@ class CombatParticipantSerializer(serializers.ModelSerializer):
                             gear_entry['base_ac'] = a.base_ac
                     equipped_gear.append(gear_entry)
             data['equipped_gear'] = equipped_gear
+            data['item_powers'] = magic_gear.powers(instance)
 
             # Class feature resources for characters
             feature_uses = instance.feature_uses or {}

@@ -168,7 +168,7 @@ test("a Giant Spider's web restrains, and its bite deals two types of damage", a
   await fight.endTurnsUntil(async () => {
     webbed ||= (await fight.heroConditions()).includes('restrained');
     return webbed && (await fight.actions()).some((a) => /piercing and poison damage/.test(a.description));
-  });
+  }, 25); // the web can miss, and then only recharges on a 5 or 6: in 10 turns, 1 in 100 fights went without
 });
 
 test('an Adult Red Dragon breathes fire and casts spells, Fireball only once', async ({ startFight }) => {
@@ -409,6 +409,30 @@ test('potions are drunk from the inventory with a Bonus Action', async ({ page, 
   await fight.endTurn();
   await page.getByRole('button', { name: /End mist form/ }).click();
   await expect.poll(async () => (await fight.heroState()).is_gaseous).toBe(false);
+});
+
+test('a Flame Tongue burns once it is lit, and a ring resists the chosen damage', async ({ page, startFight }) => {
+  const { token, swordsman } = data();
+  await page.addInitScript((value) => localStorage.setItem('token', value), token);
+  await page.goto(`/characters/${swordsman}`);
+  await page.getByRole('button', { name: /Inventory/ }).or(page.getByRole('tab', { name: /Inventory/ })).first().click();
+  await page.getByText('Choose a damage type').first().click();
+  await page.getByLabel('Protects against').selectOption('fire');
+  await expect(page.getByText('now protects against fire')).toBeVisible();
+
+  const fight = await startFight('Ogre', swordsman);
+  await fight.letMonsterComeClose();
+  await page.getByRole('button', { name: /Light blade/ }).click();
+  await expect(page.getByRole('button', { name: /Put out flames/ })).toBeDisabled(); // that takes a Bonus Action too
+  const burned = async () => (await fight.actions()).some((a) => /Flame Tongue \(\+\d+\)/.test(a.description));
+  const swings = async () => (await fight.actions()).filter((a) => /^Flame Tongue/.test(a.attack_name)).length;
+  for (let turn = 0; turn < 8 && !(await burned()); turn++) {
+    if (turn) await fight.endTurn();
+    const before = await swings();
+    await page.getByRole('button', { name: /Strike Flame Tongue/ }).click();
+    await expect.poll(swings).toBeGreaterThan(before);
+  }
+  expect(await burned()).toBe(true);
 });
 
 test('the setup page suggests a fight, rates it and starts it', async ({ page, playwright }) => {

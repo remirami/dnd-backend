@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from combat import magic_gear
 from combat.potions import effect_text
 
 from .catalog import in_fights, price
@@ -33,6 +34,8 @@ class ItemSerializer(serializers.ModelSerializer):
     price = serializers.SerializerMethodField()
     in_fights = serializers.SerializerMethodField()
     drink = serializers.SerializerMethodField()
+    power = serializers.SerializerMethodField()
+    type_choices = serializers.SerializerMethodField()
     
     class Meta:
         model = Item
@@ -54,6 +57,14 @@ class ItemSerializer(serializers.ModelSerializer):
         is_equipment = isinstance(item, (Weapon, Armor)) or hasattr(item, 'weapon') or hasattr(item, 'armor')
         has_bonus = any(magic.get(f'bonus_to_{kind}') for kind in ('hit', 'damage', 'ac', 'saves'))
         return in_fights(item.name, item.family, item.is_magical, is_equipment, has_bonus)
+
+    def get_power(self, item):
+        """What an equipped magic weapon, armor or ring does in a fight, if it's more than a bonus."""
+        return magic_gear.EFFECTS.get(item.family)
+
+    def get_type_choices(self, item):
+        """The damage types that its owner can choose from, for items that protect against one."""
+        return magic_gear.CHOICES.get(item.family, ())
 
     def get_drink(self, item):
         """What drinking it does in a fight, or None if that isn't possible."""

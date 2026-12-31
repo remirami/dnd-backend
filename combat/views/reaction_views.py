@@ -9,6 +9,7 @@ from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from combat import magic_gear
 from combat.models import CombatAction, CombatParticipant, CombatSession
 from combat.serializers import CombatActionSerializer
 from combat.utils import calculate_attack_roll, calculate_damage, check_hit, roll_d20
@@ -247,8 +248,11 @@ class CombatReactionMixin:
             damage_amount, damage_breakdown = calculate_damage(
                 damage_string, damage_modifier, critical
             )
+            weapon_type = magic_gear.damage_type(attacker, target, equipped_weapon) if equipped_weapon else None
+            added = magic_gear.damage_added(attacker, target, equipped_weapon, critical)
             _new_hp, _concentration_broken = target.take_damage(
-                damage_amount, damage_type=equipped_weapon.damage_type if equipped_weapon else None)
+                damage_amount + sum(amount for amount, _, _ in added), damage_type=weapon_type, damage_parts=[
+                    (damage_amount, weapon_type), *((amount, kind or weapon_type) for amount, kind, _ in added)])
             damage_amount = target.last_damage_dealt
         
         # Mark reaction as used
