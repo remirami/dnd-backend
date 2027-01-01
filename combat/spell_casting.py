@@ -15,7 +15,7 @@ from rest_framework.response import Response
 from bestiary.models import Condition
 from characters.models import CharacterSpell
 from characters.spell_management import can_cast_spell
-from combat import lasting_spells
+from combat import item_spells, lasting_spells
 from combat import srd_class_features as class_features
 from combat.potions import is_gaseous
 from combat.aoe_utils import AOE_SPELL_TEMPLATES
@@ -163,6 +163,7 @@ class SpellCast:
         for step in (
             self._read_request,
             self._check_caster,
+            self._check_item,
             self._check_metamagic,
             self._read_rules,
             self._check_action,
@@ -281,6 +282,22 @@ class SpellCast:
         if not dm_override and current != self.caster:
             return self._refuse(f"It is not {self.caster.get_name()}'s turn")
 
+    def _check_item(self):
+        """Find the spell in the wand or other item that it's cast from, if there is one"""
+        self.item = None
+        item_id = self.data.get('item_id')
+        if item_id:
+            self.item = item_spells.find(self.caster, item_id, self.spell_name, self.spell_level)
+            if not self.item:
+                return self._refuse(f"{self.caster.get_name()} holds no item that casts {self.spell_name} like that.")
+            if self.metamagic or self.request.data.get('overchannel'):
+                return self._refuse("Metamagic and Overchannel don't work on a spell from an item.")
+            self.spell_level = self.item.level
+            self.save_dc = self.item.dc
+            self.is_ritual = False
+        # Read by the attack rolls in spell_attacks.py
+        self.caster.item_attack_bonus = self.item.attack_bonus if self.item else None
+
     def _check_metamagic(self):
         """Check that the caster can use the Metamagic option they chose"""
         if self.metamagic:
@@ -298,7 +315,7 @@ class SpellCast:
     def _read_rules(self):
         """The spell's official rules, which win over what the website sent"""
         self.clean_spell_name = self.spell_name.strip().lower()
-        if self.save_dc:  # the website sends the DC on the character sheet
+        if self.save_dc and not self.item:  # the website sends the DC on the character sheet
             self.save_dc += class_features.spell_dc_bonus(self.caster)
 
         # The SRD 5.2.1 decides how its spells work, whatever the website sent
@@ -314,6 +331,8 @@ class SpellCast:
         if self.repeating:  # such as Call Lightning on later turns: no new slot
             self.spell_level = lasting_spells.repeatable_spell(self.caster)['level']
             self.is_bonus_action = lasting_spells.repeatable_spell(self.caster)['cost'] == 'bonus'
+        elif self.item and self.item.size:  # such as the Wand of Fear, with a bigger cone
+            self.rule_def = {**self.rule_def, 'range': re.sub(r'\d+', str(self.item.size), self.rule_def['range'], count=1)}
         self.free_action = self.repeating and lasting_spells.repeatable_spell(self.caster)['cost'] == 'free'
 
     def _check_action(self):
@@ -340,7 +359,11 @@ class SpellCast:
                 return self._refuse(f"{self.caster.get_name()} has already used their action this turn")
 
     def _check_spell_slots(self):
-        """Check that the caster knows the spell and has a slot for it"""
+        """Check that the caster knows the spell and has a slot for it, or that the item has the charges"""
+        if self.item:
+            problem = None if self.repeating else self.item.problem()
+            return self._refuse(problem) if problem else None
+
         # Validate spell slots for player characters
         if self.caster.character:
 
@@ -628,7 +651,9 @@ class SpellCast:
                     counter_actor, self.caster, self.clean_spell_name, self.spell_level or 1, counter_slot
                 )
                 if is_countered:
-                    # The spell fails and the action is wasted, but the slot isn't expended
+                    # The spell fails and the action is wasted, but the slot isn't expended. Charges are.
+                    if self.item:
+                        self._spend_slot()
                     if self.caster.participant_type == 'enemy':
                         self.caster.use_enemy_spell(self.spell_name)
                     if self.is_bonus_action:
@@ -662,7 +687,9 @@ class SpellCast:
         target = self.targets[0]
         dispelled, d_details = resolve_dispel_magic(self.caster, target, self.spell_level or 3)
         # Consume slot
-        if self.caster.character and hasattr(self.caster.character, 'stats') and self.caster.character.stats:
+        if self.item:
+            self._spend_slot()
+        elif self.caster.character and hasattr(self.caster.character, 'stats') and self.caster.character.stats:
             stats = self.caster.character.stats
             level_str = str(self.spell_level or 3)
             if not stats.expended_spell_slots:
@@ -1212,7 +1239,12 @@ class SpellCast:
         return desc
 
     def _spend_slot(self):
-        """Use up the spell slot, first one made with Font of Magic"""
+        """Use up the charges of an item or the spell slot, first one made with Font of Magic"""
+        if self.item:
+            fate = None if self.repeating else self.item.pay()
+            if fate:
+                lasting_spells._log(self.session, self.caster, fate)
+            return
         # Decrement player character spell slots (prefer consuming created slots from Font of Magic)
         if self.caster.character and hasattr(self.caster.character, 'stats') and self.caster.character.stats:
             if self.spell_level and self.spell_level > 0 and not self.is_ritual and not self.repeating:

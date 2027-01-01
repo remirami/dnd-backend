@@ -55,10 +55,12 @@ def critical_dice(formula):
 
 def _attack_bonus(caster, spell_name):
     """(ability modifier, proficiency bonus, other bonuses)"""
+    if getattr(caster, 'item_attack_bonus', None) is not None:
+        return caster.item_attack_bonus, 0, 0
     if caster.character:
-        weapon_bonus = 0
+        weapon_bonus = magic_gear.spell_attack_bonus(caster)
         if spell_name == 'true strike':
-            weapon_bonus = caster.get_magic_item_bonuses(casting_weapon(caster))['to_hit']
+            weapon_bonus += caster.get_magic_item_bonuses(casting_weapon(caster))['to_hit']
         return spellcasting_modifier(caster), caster.character.proficiency_bonus, weapon_bonus
     enemy = caster.resolve_enemy()
     bonus = getattr(getattr(enemy, 'stats', None), 'spell_attack_bonus', None)
@@ -210,7 +212,10 @@ def roll_spell_attack(session, caster, target, kind, spell_name):
     total, _ = calculate_attack_roll(
         roll, ability, proficiency, True, other, exhaustion_level=caster.get_exhaustion_level())
 
-    armor_class = target.calculate_effective_ac(cover_bonus=_cover_bonus(session, caster, target, ranged))
+    cover = _cover_bonus(session, caster, target, ranged)
+    if cover <= 2 and magic_gear.ignores_half_cover(caster):
+        cover = 0
+    armor_class = target.calculate_effective_ac(cover_bonus=cover)
     armor_class += magic_gear.ranged_armor(target, ranged)
     critical = roll == 20
     hit = critical or (roll != 1 and total >= armor_class)

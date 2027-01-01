@@ -21,6 +21,7 @@ import random
 from typing import Dict, List, Tuple, Any, Optional
 from django.db import transaction
 
+from combat import item_charges
 from combat.class_resources import channel_divinity_uses, is_srd_5_2, rage_uses, restore_after_rest
 
 
@@ -403,6 +404,9 @@ def execute_long_rest(character, sync_combat: bool = True) -> Dict[str, Any]:
     exhaustion_recovered = 1 if old_exhaustion > stats.exhaustion_level else 0
 
     stats.save()
+
+    # Wands, staffs and the like regain charges at dawn
+    item_charges.dawn(character)
 
     # 6. Sync active combat participants & feature pools
     if sync_combat:

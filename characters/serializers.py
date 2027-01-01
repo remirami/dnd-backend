@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from bestiary.serializers import DamageTypeSerializer, LanguageSerializer
+from combat import item_charges
 from core.srd_content import srd_backgrounds, srd_feats, srd_species
 
 from .models import (
@@ -175,11 +176,16 @@ class CharacterSpellSerializer(serializers.ModelSerializer):
 class CharacterItemSerializer(serializers.ModelSerializer):
     item_details = serializers.SerializerMethodField()
     item_id = serializers.IntegerField(write_only=True)
+    charges_left = serializers.SerializerMethodField()
 
     class Meta:
         model = CharacterItem
-        fields = "__all__"
+        exclude = ('spent',)
         read_only_fields = ('character', 'chosen_type')
+
+    def get_charges_left(self, obj):
+        """The charges of a wand and the like, or None for items without them."""
+        return item_charges.left(obj) if item_charges.maximum(obj) else None
 
     def get_item_details(self, obj):
         if not obj.item:

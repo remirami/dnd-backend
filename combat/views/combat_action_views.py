@@ -10,7 +10,7 @@ from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from combat import lasting_spells, magic_gear, potions
+from combat import item_powers, lasting_spells, potions
 from combat.feature_actions import FeatureUse
 from combat.models import CombatAction, CombatParticipant, CombatSession
 from combat.serializers import CombatActionSerializer, CombatParticipantSerializer, CombatSessionSerializer
@@ -260,7 +260,7 @@ class CombatActionMixin:
     @action(detail=True, methods=['post'])
     def use_item_power(self, request, pk=None):
         """Use the power of an equipped magic item, such as the flames of a Flame Tongue"""
-        return magic_gear.use_power(self.get_object(), request.data)
+        return item_powers.use_power(self.get_object(), request.data)
 
     @action(detail=True, methods=['post'])
     def end_gaseous_form(self, request, pk=None):
