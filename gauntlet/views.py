@@ -7,13 +7,13 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from characters.models import Character
-from combat import item_charges
 from gauntlet.models import GauntletRun
 from gauntlet.serializers import (
     GauntletRunCreateSerializer,
     GauntletRunSerializer,
     RespiteRequestSerializer,
 )
+from gauntlet.services import recovery
 
 logger = logging.getLogger('combat')
 
@@ -91,8 +91,9 @@ class GauntletViewSet(viewsets.ModelViewSet):
         if not session:
             return Response({"error": "No active combat session for this run."}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Idempotency guard: If run has already ended or is already in respite, return current tally without re-scoring
-        if run.status in ['failed', 'completed', 'victory', 'respite']:
+        # Idempotency guard: once the run has ended or the wave is scored, such as when the page is opened again,
+        # return the current tally without re-scoring, or undoing what the party did since
+        if run.status in ['failed', 'completed', 'victory', 'respite', 'ready_for_wave']:
             return Response({
                 "run_status": run.status,
                 "message": f"Run is already in {run.status} status.",
@@ -124,15 +125,7 @@ class GauntletViewSet(viewsets.ModelViewSet):
                 run.score += (dead_enemies * 150)
                 run.save()
 
-                for hero in run.snapshot_heroes.all():
-                    if hero.character:
-                        item_charges.dawn(hero.character)
-                    if hero.character and hasattr(hero.character, 'stats') and hero.character.stats:
-                        stats = hero.character.stats
-                        if stats.expended_spell_slots or stats.ki_points_used:
-                            stats.expended_spell_slots = {}
-                            stats.ki_points_used = 0
-                            stats.save(update_fields=['expended_spell_slots', 'ki_points_used'])
+                recovery.restore_characters(run)
 
                 return Response({
                     "run_status": "failed",
@@ -155,6 +148,7 @@ class GauntletViewSet(viewsets.ModelViewSet):
                     "run_status": "respite",
                     "wave_cleared": run.current_wave,
                     "message": f"Wave {run.current_wave} cleared! Choose your respite reward.",
+                    "full_rest": run.has_full_rest,
                     "run": GauntletRunSerializer(run).data
                 })
 
@@ -233,15 +227,7 @@ class GauntletViewSet(viewsets.ModelViewSet):
         run.score += 5000
         run.save()
 
-        for hero in run.snapshot_heroes.all():
-            if hero.character:
-                item_charges.dawn(hero.character)
-            if hero.character and hasattr(hero.character, 'stats') and hero.character.stats:
-                stats = hero.character.stats
-                if stats.expended_spell_slots or stats.ki_points_used:
-                    stats.expended_spell_slots = {}
-                    stats.ki_points_used = 0
-                    stats.save(update_fields=['expended_spell_slots', 'ki_points_used'])
+        recovery.restore_characters(run)
 
         return Response({
             "message": "Victory claimed! High score recorded.",
@@ -279,15 +265,7 @@ class GauntletViewSet(viewsets.ModelViewSet):
                 run.current_combat_session.status = 'ended'
                 run.current_combat_session.save(update_fields=['status'])
 
-            for hero in run.snapshot_heroes.all():
-                if hero.character:
-                    item_charges.dawn(hero.character)
-                if hero.character and hasattr(hero.character, 'stats') and hero.character.stats:
-                    stats = hero.character.stats
-                    if stats.expended_spell_slots or stats.ki_points_used:
-                        stats.expended_spell_slots = {}
-                        stats.ki_points_used = 0
-                        stats.save(update_fields=['expended_spell_slots', 'ki_points_used'])
+            recovery.restore_characters(run)
         return Response({"message": "Run abandoned.", "run": GauntletRunSerializer(run).data})
 
     @action(detail=False, methods=['get'])

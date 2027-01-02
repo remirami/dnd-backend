@@ -27,6 +27,7 @@ class GauntletSnapshotHeroSerializer(serializers.ModelSerializer):
 
 class GauntletRunSerializer(serializers.ModelSerializer):
     snapshot_heroes = GauntletSnapshotHeroSerializer(many=True, read_only=True)
+    full_rest = serializers.BooleanField(source='has_full_rest', read_only=True)
     current_combat_session_id = serializers.IntegerField(source='current_combat_session.id', read_only=True)
 
     class Meta:
@@ -41,6 +42,7 @@ class GauntletRunSerializer(serializers.ModelSerializer):
             'current_wave',
             'max_waves',
             'is_endless',
+            'full_rest',
             'current_combat_session_id',
             'score',
             'enemies_killed',

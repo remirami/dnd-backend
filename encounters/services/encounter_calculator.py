@@ -171,6 +171,26 @@ def _pick(style, groups, used, *limits):
     return None
 
 
+def fight_within(levels, budget, creature_types, is_boss=False):
+    """
+    One fight for heroes of these levels that costs at most `budget` XP and as much of it as possible, as a list
+    of (enemy, count). Empty if even the cheapest monster of these types costs more.
+    """
+    level, monsters = party_level(levels), {}
+    for creature_type in creature_types:
+        monsters.update({name: m for name, m in _monsters(level, creature_type).items()
+                         if m.enemy.alignment not in ('LG', 'NG', 'CG')})
+    grouped = [[monsters[name] for name in group if name in monsters] for group in GROUPS]
+    groups = [g for g in grouped if len(g) > 1] + [[m] for m in monsters.values()]
+    styles = ['boss', 'boss_and_helpers'] if is_boss else ['group', 'horde', 'boss_and_helpers']
+    for least in (0.75, 0.5, 0.2, 0):
+        for style in [*random.sample(styles, len(styles)), 'boss', 'group']:
+            fight = _pick(style, groups, set(), level, len(levels), least * budget, budget)
+            if fight:
+                return [(monster.enemy, count) for monster, count in fight]
+    return []
+
+
 def suggest(levels, difficulty='moderate', style=None, creature_type=None, count=5):
     """Up to `count` different fights that have this difficulty for heroes of these levels."""
     limits, level = budgets(levels), party_level(levels)

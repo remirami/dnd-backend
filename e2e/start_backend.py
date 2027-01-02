@@ -31,6 +31,8 @@ from characters.models import (  # noqa: E402
     CharacterSpell,
     CharacterStats,
 )
+from gauntlet.models import GauntletRun  # noqa: E402
+from gauntlet.services.wave_generator import WaveGenerator  # noqa: E402
 from items.models import Item, Weapon  # noqa: E402
 from spells.models import Spell  # noqa: E402
 
@@ -130,9 +132,26 @@ planner = User.objects.create_user('planner', password='planner-password')
 planned_hero = Character.objects.create(user=planner, name='Valeros', level=5, character_class=wizard, race=human)
 CharacterStats.objects.create(character=planned_hero, hit_points=30, max_hit_points=30, armor_class=12)
 
+# A Gauntlet whose third wave has just been won, by one hero who is nearly dead and one who fell
+champion = User.objects.create_user('champion', password='champion-password')
+trial = GauntletRun.objects.create(user=champion, name='Trial of Three', theme='crypt', current_wave=3)
+for name in ('Gwen', 'Gil'):
+    hero = Character.objects.create(user=champion, name=name, level=5, character_class=wizard, race=human)
+    CharacterStats.objects.create(
+        character=hero, intelligence=18, hit_points=30, max_hit_points=30, armor_class=12,
+        spell_slots={'1': 4, '2': 3, '3': 2}, expended_spell_slots={'3': 2})
+    trial.add_hero(hero)
+wave = WaveGenerator().spawn_wave_session(trial, 3)
+trial.current_combat_session, trial.status = wave, 'active'
+trial.save()
+wave.participants.update(current_hp=0)
+wave.participants.filter(character__name='Gwen').update(current_hp=2)
+
 (HERE / '.data.json').write_text(json.dumps({
     'plannerToken': str(RefreshToken.for_user(planner).access_token),
     'token': str(RefreshToken.for_user(user).access_token),
+    'championToken': str(RefreshToken.for_user(champion).access_token),
+    'gauntlet': {'run': trial.pk, 'session': wave.pk},
     'heroes': heroes,
     'caster': caster.pk,
     'moonCaster': moon_caster.pk,
