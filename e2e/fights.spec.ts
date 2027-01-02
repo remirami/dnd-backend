@@ -488,7 +488,7 @@ test('the Gauntlet gives a full rest after the third wave, and a boon for the fo
   await page.addInitScript((value) => localStorage.setItem('token', value), championToken);
   await page.goto(`/combat/${gauntlet.session}?gauntletRunId=${gauntlet.run}`);
 
-  await page.getByText('Tactical Boon').click();
+  await page.getByRole('heading', { name: 'Tactical Boon' }).click();
   for (const hero of (await run()).snapshot_heroes) {
     expect(hero).toMatchObject({ is_alive: true, current_hp: 30, hit_dice_remaining: 5 });
   }
