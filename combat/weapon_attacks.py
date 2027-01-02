@@ -671,6 +671,10 @@ class WeaponAttack:
             self.advantage = True
             self.adv_reasons.append("Target is Reckless")
 
+        if self.attacker.strikes_first():
+            self.advantage = True
+            self.adv_reasons.append('Ambush Instincts')
+
         for reason in class_features.attack_advantage(self.attacker, self.target):
             self.advantage = True
             self.adv_reasons.append(reason)

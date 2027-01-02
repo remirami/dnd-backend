@@ -87,6 +87,9 @@ def _advantage(session, caster, target, ranged, near):
         helps.append('Vex')
         uses.pop('vex_target_id')
         caster.save(update_fields=['feature_uses'])
+    if caster.strikes_first():
+        helps.append('Ambush Instincts')
+        uses = caster.feature_uses
     if uses.get('sapped'):
         hinders.append('Sap')
         uses.pop('sapped')

@@ -2,11 +2,12 @@ import random
 
 from django.contrib.auth.models import User
 from django.core.validators import MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 from characters.models import Character
 from combat.models import CombatSession
+from gauntlet.services import recovery
 
 
 class GauntletRun(models.Model):
@@ -76,6 +77,12 @@ class GauntletRun(models.Model):
 
     def __str__(self):
         return f"{self.name} - Wave {self.current_wave} ({self.get_status_display()})"
+
+    @property
+    def has_full_rest(self):
+        """Whether the party gets a full rest after the current wave. The last wave of a trial needs none."""
+        from gauntlet.services.wave_generator import rests_after
+        return rests_after(self.current_wave) and (self.is_endless or self.current_wave < self.max_waves)
 
     def add_hero(self, character: Character):
         """
@@ -182,12 +189,14 @@ class GauntletRun(models.Model):
         wave_score = (self.current_wave * 500) + (dead_enemies * 150)
         self.score += wave_score
         self.save()
+        if self.has_full_rest:
+            recovery.full_rest(self)
 
     def apply_respite(self, choice_type: str, details: dict = None):
         """
         Applies chosen respite bonus between waves:
-        - 'breather': Spend Hit Dice to restore HP.
-        - 'arcane_surge': Regain expended spell slots.
+        - 'breather': Spend a third of the Hit Dice to restore HP. Fallen heroes get up again.
+        - 'arcane_surge': Every spellcaster regains a spell slot.
         - 'supply_drop': Gain a healing potion / consumable.
         - 'tactical_boon': +2 AC or +10 ft speed or advantage on first strike.
         """
@@ -195,47 +204,14 @@ class GauntletRun(models.Model):
         results = {}
 
         if choice_type == 'breather':
-            healed_total = 0
-            for hero in self.snapshot_heroes.filter(is_alive=True):
-                if hero.hit_dice_remaining > 0 and hero.current_hp < hero.max_hp:
-                    # Roll hit die or take average
-                    die_size = 8
-                    try:
-                        die_part = hero.hit_die_type.lower().replace('1d', '').replace('d', '')
-                        die_size = int(die_part)
-                    except (ValueError, AttributeError):
-                        die_size = 8
-
-                    # Roll hit die + level/2 bonus
-                    heal_amt = random.randint(1, die_size) + max(1, hero.level // 2)
-                    old_hp = hero.current_hp
-                    hero.current_hp = min(hero.max_hp, hero.current_hp + heal_amt)
-                    hero.hit_dice_remaining = max(0, hero.hit_dice_remaining - 1)
-                    hero.save()
-                    healed_total += (hero.current_hp - old_hp)
-
-            results['message'] = f"Party took a breather, restoring {healed_total} HP."
-            results['healed_hp'] = healed_total
+            results.update(recovery.take_breather(self))
 
         elif choice_type == 'arcane_surge':
-            restored_count = 0
-            for hero in self.snapshot_heroes.filter(is_alive=True):
-                slots = hero.spell_slots or {}
-                # Look for used slots
-                for lvl, slot_data in slots.items():
-                    if isinstance(slot_data, dict) and slot_data.get('used', 0) > 0:
-                        slot_data['used'] = max(0, slot_data['used'] - 1)
-                        restored_count += 1
-                        break
-                hero.spell_slots = slots
-                hero.save()
-
-            results['message'] = f"Arcane surge restored spell slots across {restored_count} caster(s)."
-            results['restored_slots'] = restored_count
+            results.update(recovery.surge(self))
 
         elif choice_type == 'supply_drop':
             # Heal the lowest HP hero by 2d4+2 (Potion of Healing)
-            lowest_hero = self.snapshot_heroes.filter(is_alive=True).order_by('current_hp').first()
+            lowest_hero = min((h for h in self.snapshot_heroes.all() if h.is_alive), key=lambda h: h.current_hp, default=None)
             if lowest_hero:
                 potion_heal = random.randint(1, 4) + random.randint(1, 4) + 2
                 old_hp = lowest_hero.current_hp
@@ -284,18 +260,19 @@ class GauntletRun(models.Model):
 
         old_session = self.current_combat_session
 
-        self.current_wave += 1
-        self.status = 'active'
-        self.save()
+        with transaction.atomic():
+            self.current_wave += 1
+            self.status = 'active'
+            self.save()
 
-        from gauntlet.services.wave_generator import WaveGenerator
-        generator = WaveGenerator()
-        combat_session = generator.spawn_wave_session(self, wave_number=self.current_wave)
-        self.current_combat_session = combat_session
+            from gauntlet.services.wave_generator import WaveGenerator
+            generator = WaveGenerator()
+            combat_session = generator.spawn_wave_session(self, wave_number=self.current_wave)
+            self.current_combat_session = combat_session
 
-        # Clear one-wave boons
-        self.active_boons = []
-        self.save()
+            # Clear one-wave boons
+            self.active_boons = []
+            self.save()
 
         # Clean up completed previous wave session to prevent combat archive clutter
         if old_session and old_session != combat_session:

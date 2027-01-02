@@ -4,23 +4,7 @@ from django.db import transaction
 
 from bestiary.models import Enemy
 from combat.models import CombatParticipant, CombatSession
-
-
-def cr_to_float(cr_str):
-    """Converts a CR string (e.g. '1/4', '1/2', '3') to float."""
-    if not cr_str:
-        return 0.0
-    s = str(cr_str).strip()
-    if '/' in s:
-        try:
-            num, den = s.split('/')
-            return float(num) / float(den)
-        except (ValueError, ZeroDivisionError):
-            return 0.0
-    try:
-        return float(s)
-    except ValueError:
-        return 0.0
+from encounters.services.encounter_calculator import budgets, fight_within, party_level, xp_of
 
 
 # Thematic creature type preferences per arena theme
@@ -33,118 +17,52 @@ THEME_PREFERENCES = {
 }
 
 
+# What each wave costs, as a part of the party's XP budget for a Moderate fight. The party gets a full rest after
+# waves 3, 6 and 9, so the waves before those are the hardest.
+WAVE_BUDGETS = (0.35, 0.45, 0.75, 0.4, 0.55, 0.9, 0.45, 0.6, 0.7, 1.2)
+WAVES_UNTIL_REST = 3
+SOLO_BUDGET = 0.5  # one hero has nobody to help them, and is out of the run at 0 hit points
+# The official budgets grow faster than what heroes can take in many fights in a row, so they shrink above level 5
+GENTLE_ABOVE_LEVEL, SMALLER_PER_LEVEL = 5, 1 / 60
+
+
+def rests_after(wave_number):
+    return wave_number % WAVES_UNTIL_REST == 0
+
+
 class WaveGenerator:
     """
     Pillar 1: Procedural Wave Generator.
-    Scales monster selection and encounter composition across Waves 1 to 10
+    Picks monsters that fit the arena's theme, by the encounter budgets of SRD 5.2.1, for Waves 1 to 10
     and beyond into Endless Overtime.
     """
 
-    def get_target_cr_range(self, party_level: int, party_size: int, wave_number: int):
-        """
-        Determines the target CR range for minions and boss based on wave number and party level.
-        Returns: (min_cr, max_cr, is_boss, count_hint)
-        """
-        base_cr = max(0.25, party_level * 0.5)
-
-        if wave_number in [1, 2]:
-            # Warm-up: CR 1/8 to 1/2 for lvl 1-2, slightly higher for higher levels
-            min_cr = max(0.125, base_cr * 0.25)
-            max_cr = max(0.25, base_cr * 0.6)
-            return min_cr, max_cr, False, min(4, max(2, party_size))
-
-        elif wave_number in [3, 4]:
-            # Escalation: CR 1/4 to 1 for low lvl, up to base_cr
-            min_cr = max(0.25, base_cr * 0.5)
-            max_cr = max(0.5, base_cr * 1.0)
-            return min_cr, max_cr, False, min(5, max(2, party_size + 1))
-
-        elif wave_number == 5:
-            # Mini-Boss Climax
-            min_cr = max(1.0, base_cr * 1.2)
-            max_cr = max(2.0, base_cr * 2.0)
-            return min_cr, max_cr, True, 1
-
-        elif wave_number in [6, 7]:
-            # High Threat Squads
-            min_cr = max(0.5, base_cr * 0.8)
-            max_cr = max(1.5, base_cr * 1.5)
-            return min_cr, max_cr, False, min(4, max(2, party_size))
-
-        elif wave_number in [8, 9]:
-            # Apex Predators & Casters
-            min_cr = max(1.0, base_cr * 1.0)
-            max_cr = max(2.5, base_cr * 2.2)
-            return min_cr, max_cr, False, min(4, max(2, party_size))
-
-        elif wave_number == 10:
-            # Apex Boss Climax
-            min_cr = max(2.0, base_cr * 2.0)
-            max_cr = max(4.0, base_cr * 3.5)
-            return min_cr, max_cr, True, 1
-
+    def budget_for(self, levels, wave_number):
+        """The XP that a wave may cost for heroes of these levels."""
+        if wave_number <= len(WAVE_BUDGETS):
+            part = WAVE_BUDGETS[wave_number - 1]
         else:
-            # Endless Overtime (Wave > 10)
-            overtime_scalar = 1.0 + (0.15 * (wave_number - 10))
-            min_cr = max(2.0, base_cr * 1.5 * overtime_scalar)
-            max_cr = max(4.0, base_cr * 3.0 * overtime_scalar)
-            is_boss = (wave_number % 5 == 0)
-            return min_cr, max_cr, is_boss, 2 if is_boss else 3
+            part = 0.9 + 0.1 * (wave_number - len(WAVE_BUDGETS))  # and overtime adds hit points too
+        part *= 1 - SMALLER_PER_LEVEL * max(0, party_level(levels) - GENTLE_ABOVE_LEVEL)
+        return budgets(levels)['moderate'] * part * (SOLO_BUDGET if len(levels) == 1 else 1)
 
-    def pick_enemies_for_wave(self, theme: str, party_level: int, party_size: int, wave_number: int):
-        """
-        Queries Bestiary for enemies matching the target CR range and theme.
-        Returns a list of Enemy instances.
-        """
-        min_cr, max_cr, is_boss, count_hint = self.get_target_cr_range(party_level, party_size, wave_number)
-        preferred_types = THEME_PREFERENCES.get(theme, ['humanoid', 'monstrosity', 'beast'])
+    def pick_enemies_for_wave(self, theme, levels, wave_number):
+        """A list of Enemy instances, with one entry for each monster."""
+        levels = [min(20, max(1, level)) for level in levels]
+        budget = self.budget_for(levels, wave_number)
+        types = THEME_PREFERENCES.get(theme, ['humanoid', 'monstrosity', 'beast'])
+        fight = fight_within(levels, budget, types, is_boss=wave_number % 5 == 0)
+        if fight:
+            return [enemy for enemy, count in fight for _ in range(count)]
 
-        all_enemies = list(Enemy.objects.filter(hp__isnull=False, hp__gt=0))
-        if not all_enemies:
+        # Nothing is that cheap, such as for one hero of level 1, or the official monsters aren't there
+        rated = [(xp_of(e.challenge_rating), e) for e in Enemy.objects.filter(hp__gt=0).exclude(challenge_rating='0')]
+        rated = [(xp, e) for xp, e in rated if xp]
+        fitting = [(xp, e) for xp, e in rated if e.creature_type in types] or rated
+        if not fitting:
             return []
-
-        # Filter by CR range
-        candidates = []
-        for e in all_enemies:
-            cr_val = cr_to_float(e.challenge_rating)
-            if min_cr <= cr_val <= max_cr:
-                candidates.append((cr_val, e))
-
-        if not candidates:
-            # Fallback: expand range
-            for e in all_enemies:
-                cr_val = cr_to_float(e.challenge_rating)
-                if cr_val <= max_cr * 1.5:
-                    candidates.append((cr_val, e))
-
-        if not candidates:
-            candidates = [(cr_to_float(e.challenge_rating), e) for e in all_enemies[:10]]
-
-        # Prefer thematic enemies
-        thematic_candidates = [item for item in candidates if item[1].creature_type in preferred_types]
-        pool = thematic_candidates if thematic_candidates else candidates
-
-        chosen = []
-        if is_boss:
-            # Pick highest CR in pool as boss
-            pool.sort(key=lambda x: x[0], reverse=True)
-            boss = pool[0][1]
-            chosen.append(boss)
-
-            # Optionally add 1-2 minion escorts if party size >= 3
-            if party_size >= 3:
-                minion_pool = [item[1] for item in candidates if item[0] < cr_to_float(boss.challenge_rating)]
-                if minion_pool:
-                    minion = random.choice(minion_pool)
-                    chosen.append(minion)
-                    if party_size >= 4:
-                        chosen.append(minion)
-        else:
-            # Pick a squad
-            for _ in range(count_hint):
-                chosen.append(random.choice(pool)[1])
-
-        return chosen
+        wanted = max([xp for xp, _ in fitting if xp <= budget], default=min(xp for xp, _ in fitting))
+        return [random.choice([e for xp, e in fitting if xp == wanted])]
 
     @transaction.atomic
     def spawn_wave_session(self, run, wave_number: int) -> CombatSession:
@@ -152,7 +70,8 @@ class WaveGenerator:
         Creates an active CombatSession for the given wave,
         attaching snapshot heroes and generated enemies as CombatParticipants.
         """
-        enemies = self.pick_enemies_for_wave(run.theme, run.party_level, run.party_size, wave_number)
+        enemies = self.pick_enemies_for_wave(
+            run.theme, [hero.level for hero in run.snapshot_heroes.all()], wave_number)
 
         from combat.srd_class_triggers import initiative_advantage
 
@@ -166,8 +85,8 @@ class WaveGenerator:
             notes=f"Gauntlet: {run.name} - Wave {wave_number}"
         )
 
-        # Check for active tactical boons on run
-        has_ac_boon = any(b.get('type') == 'ac_boost' for b in run.active_boons)
+        # Every hero gets the tactical boons. CombatParticipant.gauntlet_boon reads them.
+        boons = {boon['type']: boon.get('value', True) for boon in run.active_boons}
 
         # 1. Add Alive Snapshot Heroes
         for hero in run.snapshot_heroes.filter(is_alive=True):
@@ -182,8 +101,6 @@ class WaveGenerator:
                 ac_val = hero.character.stats.armor_class
             elif hasattr(hero.character, 'armor_class') and getattr(hero.character, 'armor_class', None):
                 ac_val = hero.character.armor_class
-            if has_ac_boon:
-                ac_val += 2
 
             fighter = CombatParticipant.objects.create(
                 combat_session=session,
@@ -193,7 +110,8 @@ class WaveGenerator:
                 max_hp=hero.max_hp,
                 armor_class=ac_val,
                 initiative=init_roll,
-                is_active=True
+                is_active=True,
+                feature_uses={'gauntlet_boons': boons} if boons else {},
             )
             if initiative_advantage(fighter):
                 fighter.initiative = max(init_roll, random.randint(1, 20) + dex_mod)

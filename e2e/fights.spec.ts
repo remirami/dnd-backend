@@ -481,6 +481,31 @@ test('a wizard reads a scroll, and throws fire and a net', async ({ page, startF
   }
 });
 
+test('the Gauntlet gives a full rest after the third wave, and a boon for the fourth', async ({ page, playwright }) => {
+  const { championToken, gauntlet } = data();
+  const api = await playwright.request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${championToken}` } });
+  const run = async () => (await api.get(`http://localhost:8000/api/gauntlet/${gauntlet.run}/`)).json();
+  await page.addInitScript((value) => localStorage.setItem('token', value), championToken);
+  await page.goto(`/combat/${gauntlet.session}?gauntletRunId=${gauntlet.run}`);
+
+  await page.getByRole('heading', { name: 'Tactical Boon' }).click();
+  for (const hero of (await run()).snapshot_heroes) {
+    expect(hero).toMatchObject({ is_alive: true, current_hp: 30, hit_dice_remaining: 5 });
+  }
+  await page.getByRole('combobox').last().selectOption('speed_boost');
+  await page.getByRole('button', { name: 'Confirm Respite Choice' }).click();
+  await page.getByRole('button', { name: 'Summon Wave 4' }).click();
+  await expect(page).not.toHaveURL(new RegExp(`/combat/${gauntlet.session}\\?`));
+  const { current_wave, current_combat_session_id: session } = await run();
+  expect(current_wave).toBe(4);
+  await expect(page.getByRole('button', { name: /End Turn/ }).first()).toBeVisible();
+
+  const { participants } = await (await api.get(`${SESSIONS}${session}/`)).json();
+  const heroes = participants.filter((p: { participant_type: string }) => p.participant_type === 'character');
+  expect(heroes.map((p: { current_hp: number }) => p.current_hp)).toEqual([30, 30]);
+  await api.dispose();
+});
+
 test('the setup page suggests a fight, rates it and starts it', async ({ page, playwright }) => {
   const { token, heroes, monsters } = data();
   const api = await playwright.request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } });

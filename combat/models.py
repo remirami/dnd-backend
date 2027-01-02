@@ -1424,6 +1424,7 @@ class CombatParticipant(models.Model):
         base += speed_bonus(self)
         if self.has_buff('longstrider'):
             base += 10
+        base += self.gauntlet_boon('speed_boost')
         if self.has_buff('haste'):
             base *= 2
         from combat.potions import is_gaseous
@@ -2024,6 +2025,20 @@ class CombatParticipant(models.Model):
 
         return None
 
+    def gauntlet_boon(self, kind):
+        """The number of a boon from the Gauntlet that lasts for this wave, such as 2 for more Armor Class, or 0."""
+        uses = self.feature_uses if isinstance(self.feature_uses, dict) else {}
+        return int((uses.get('gauntlet_boons') or {}).get(kind, 0))
+
+    def strikes_first(self):
+        """Whether the Gauntlet's Ambush Instincts give advantage on this attack roll, which uses them up."""
+        if not self.gauntlet_boon('advantage_first_strike'):
+            return False
+        boons = {kind: value for kind, value in self.feature_uses['gauntlet_boons'].items() if kind != 'advantage_first_strike'}
+        self.feature_uses = {**self.feature_uses, 'gauntlet_boons': boons}
+        self.save(update_fields=['feature_uses'])
+        return True
+
     def calculate_effective_ac(self, cover_bonus=0):
         """Calculate effective AC including armor, magic items, cover, and active buffs"""
         base_ac = self.armor_class
@@ -2069,6 +2084,8 @@ class CombatParticipant(models.Model):
         magic_bonuses = self.get_magic_item_bonuses()
         base_ac += magic_bonuses['to_ac']
         
+        base_ac += self.gauntlet_boon('ac_boost')
+
         # Add active buffs AC bonuses (e.g. Shield of Faith +2, Haste +2, Shield +5)
         for buff in self.get_active_buffs():
             base_ac += buff.get('ac_bonus', 0)
