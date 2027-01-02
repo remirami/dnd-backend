@@ -1,5 +1,5 @@
 """The items to browse: each one once, with its versions, and whether it works in fights."""
-from combat import magic_gear
+from combat import magic_gear, spell_scrolls, supplies
 from combat.potions import EFFECTS, IN_PART
 from core.srd_content import srd_items
 
@@ -21,7 +21,6 @@ WORKING_FAMILIES = {
 WORKING_ITEMS = {f'Ioun Stone ({stone})' for stone in (
     'Agility', 'Fortitude', 'Insight', 'Intellect', 'Leadership', 'Protection', 'Strength')}
 PARTLY_WORKING_ITEMS = {'Belt of Dwarvenkind'}
-USED_IN_FIGHTS = {'Acid', "Alchemist's Fire", 'Antitoxin', 'Basic Poison', 'Holy Water', 'Oil'}
 
 
 def in_fights(name, family, is_magical, is_equipment, has_bonus):
@@ -33,7 +32,11 @@ def in_fights(name, family, is_magical, is_equipment, has_bonus):
     if name in EFFECTS:
         return 'part' if name in IN_PART else 'all'
     if not is_magical:
-        return 'none' if name in USED_IN_FIGHTS else None
+        if name in supplies.SUPPLIES:
+            return 'part' if name in supplies.IN_PART else 'all'
+        return None
+    if family == spell_scrolls.FAMILY:
+        return 'all'
     if family in magic_gear.EFFECTS:
         return 'part' if family in magic_gear.IN_PART else 'all'
     if family in WORKING_FAMILIES or name in WORKING_ITEMS:

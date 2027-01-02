@@ -31,6 +31,7 @@ RESISTANCES = ('acid', 'cold', 'fire', 'force', 'lightning', 'necrotic', 'poison
 EFFECTS = {
     **{name: f'Regain {count}d4 + {more} HP' for name, (count, more) in HEALING.items()},
     **{f'Potion of Giant Strength ({giant})': f'Strength {score}' for giant, score in GIANTS.items()},
+    'Antitoxin': 'Advantage on saves to avoid or end being Poisoned',
     'Elixir of Health': 'Ends Blinded, Deafened, Paralyzed and Poisoned',
     'Potion of Animal Friendship': 'Charms up to 3 beasts within 30 ft (Wisdom save, DC 13)',
     'Potion of Diminution': 'Shrink: 1d4 less weapon damage, disadvantage on Strength saves',
@@ -217,7 +218,7 @@ def _poison(drinker, name):
     drinker.take_damage(calculate_damage('4d6')[0], damage_type='poison')
     text = f'takes {drinker.last_damage_dealt} poison damage{drinker.resistance_note()}'
     if drinker.current_hp > 0:
-        saved, save = roll_save(drinker, 'CON', 13)
+        saved, save = roll_save(drinker, 'CON', 13, helped=drinker.resists_being_poisoned())
         text += f', {save}'
         if not saved:
             poisoned = give_condition(drinker.combat_session, drinker, 'poisoned', name)
@@ -229,6 +230,13 @@ def _resistance(drinker, name):
     kind = random.choice(RESISTANCES)
     _last(drinker, f'{name} ({kind.title()})', resists=[kind])
     return f'resists {kind} damage'
+
+
+def _antitoxin(drinker, name):
+    if lasting_spells.affected_by(drinker, 'antitoxin'):
+        raise ValueError(f'{drinker.get_name()} is protected already.')
+    _last(drinker, name)
+    return 'has advantage on saves against poison'
 
 
 def _giant_strength(drinker, name):
@@ -266,6 +274,7 @@ def _size(drinker, name):
 
 
 DRINK = {
+    'Antitoxin': _antitoxin,
     'Elixir of Health': _elixir_of_health, 'Potion of Animal Friendship': _animal_friendship,
     'Potion of Diminution': _size, 'Potion of Flying': _flying, 'Potion of Gaseous Form': _gaseous_form,
     'Potion of Growth': _size, 'Potion of Heroism': _heroism, 'Potion of Invisibility': _invisibility,

@@ -250,7 +250,7 @@ class PotionTests(LastingSpellCase):
         official = {
             entry['item']['name'] for entry in srd_item_entries()
             if entry['consumable'] and entry['consumable']['consumable_type'] == 'potion'}
-        self.assertLessEqual(set(potions.EFFECTS), official)
+        self.assertLessEqual(set(potions.EFFECTS), official | {'Antitoxin'})  # which isn't magical
         self.assertEqual(set(potions.DRINK) | set(potions.HEALING), set(potions.EFFECTS))
         self.assertIn("can't be used", self.drink('Potion of Climbing', ok=False))
         for item in Item.objects.filter(name__in=official):

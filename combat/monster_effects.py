@@ -90,7 +90,8 @@ def repeat_saves(session, participant):
         if name not in active:
             del save_ends[name]
             continue
-        roll, _ = roll_d20(advantage=save_advantage(participant, save['ability']))
+        roll, _ = roll_d20(advantage=save_advantage(participant, save['ability']) or (
+            name == 'poisoned' and participant.resists_being_poisoned()))
         total, _ = rescue_save(
             participant, save['ability'], roll, roll + participant.get_save_modifier(save['ability']), save['dc'], [name])
         success = total >= save['dc']

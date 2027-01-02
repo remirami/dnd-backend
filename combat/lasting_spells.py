@@ -461,7 +461,9 @@ def reveal(creature):
 
 
 def _save_against(session, creature, effect):
-    saved, text = roll_save(creature, effect['ability'], effect['dc'], magic=True)
+    saved, text = roll_save(
+        creature, effect['ability'], effect['dc'], magic=True,
+        helped='poisoned' in effect['conditions'] and creature.resists_being_poisoned())
     line = f"{creature.get_name()} {text} against {effect['name']}"
     if effect.get('counts'):
         key = 'successes' if saved else 'failures'
@@ -499,7 +501,7 @@ def dispel(target, slot_level, ability_modifier):
     """Dispel Magic on a creature: end the spells on it. Returns their names and the lines for the log."""
     from combat.utils import roll_d20
     ended, lines = [], []
-    for effect in [e for e in effects_on(target) if not e.get('potion')]:
+    for effect in [e for e in effects_on(target) if not e.get('potion') and not e.get('mundane')]:
         level = _rule(effect['spell']).get('base_level') or 1
         total = None if slot_level >= level else roll_d20()[0] + ability_modifier
         if total is None or total >= 10 + level:
@@ -955,6 +957,9 @@ def start_turn(session, creature):
             # Searing Smite is the one that allows its save right after the damage
             if effect['spell'] == 'searing smite' and creature.current_hp > 0:
                 _save_against(session, creature, effect)
+        if effect.get('net') and creature.current_hp > 0:
+            from combat import supplies
+            supplies.struggle(session, creature, effect)
         if effect['spell'] == 'confusion' and creature.current_hp > 0:
             _confused(session, creature)
         if effect.get('save') == 'start' and creature.current_hp > 0:

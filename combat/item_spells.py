@@ -5,14 +5,15 @@ They cost charges, or work once per day, in place of a spell slot, and their cas
 know them. Otherwise they work like any spell: the same action, range and concentration.
 SpellCast in spell_casting.py asks `find` for the spell and calls `pay` once it's cast.
 """
-from combat import item_charges, magic_gear
+from combat import item_charges, magic_gear, spell_scrolls
 
 
 class Spell:
     """One spell of an item. Each level above the first costs one more charge, up to `highest`."""
 
-    def __init__(self, name, level, cost, highest=None, size=None):
-        self.name, self.level, self.cost, self.highest, self.size = name, level, cost, highest or level, size
+    def __init__(self, name, level, cost, highest=None, size=None, reach=None):
+        self.name, self.level, self.cost, self.highest = name, level, cost, highest or level
+        self.size, self.reach = size, reach  # in feet, where the item's differ from the spell's
 
     def costs(self):
         return {level: self.cost + level - self.level for level in range(self.level, self.highest + 1)}
@@ -25,6 +26,7 @@ SPELLS = {
     'Circlet of Blasting': (None, [Spell('Scorching Ray', 2, ONCE_A_DAY)]),
     'Cube of Force': (17, [Spell('Mage Armor', 1, 1), Spell('Resilient Sphere', 4, 4), Spell('Wall of Force', 5, 5)]),
     'Eyes of Charming': (13, [Spell('Charm Person', 1, 1, highest=3)]),
+    'Necklace of Fireballs': (15, [Spell('Fireball', 3, 1, highest=7, reach=60)]),
     'Ring of Animal Influence': (13, [Spell('Animal Friendship', 1, 1)]),
     'Ring of Telekinesis': (None, [Spell('Telekinesis', 5, 0)]),
     'Rod of Resurrection': (None, [Spell('Heal', 6, 1)]),
@@ -68,7 +70,7 @@ class ItemSpell:
         self.cost = 0 if self.daily else spell.costs()[level]
         self.dc = SPELLS[row.item.family][0]
         self.attack_bonus = ATTACK_BONUS.get(row.item.family)
-        self.size = spell.size
+        self.size, self.reach = spell.size, spell.reach
 
     def problem(self):
         """Why the item can't cast it now, or None."""
@@ -79,6 +81,13 @@ class ItemSpell:
         if self.cost > charges:
             return f"{name} has {charges} charge{'' if charges == 1 else 's'} left, and this takes {self.cost}."
         return None
+
+    def misread(self):
+        """Only scrolls can be too difficult."""
+
+    def interrupt(self):
+        """A Counterspell costs the charges all the same."""
+        return self.pay()
 
     def pay(self):
         """Returns what happens to the item if that was its last charge, or None."""
@@ -97,17 +106,18 @@ def find(creature, item_id, spell_name, level):
             wanted = level or spell.level
             if spell.name.lower() == spell_name.strip().lower() and spell.level <= wanted <= spell.highest:
                 return ItemSpell(row, spell, wanted)
-    return None
+    return spell_scrolls.find(creature, item_id, spell_name)
 
 
 def available(creature):
     """The spells of the items that a creature holds, for the website."""
     rows = [row for row in magic_gear.worn(creature) if row.item.family in SPELLS]
-    if not rows:
+    scrolls = spell_scrolls.available(creature)
+    if not rows and not scrolls:
         return []
     from spells.models import Spell as LibrarySpell
     from spells.serializers import SpellSerializer
-    names = {spell.name for row in rows for spell in SPELLS[row.item.family][1]}
+    names = {spell.name for row in rows for spell in SPELLS[row.item.family][1]} | {spell['name'] for spell in scrolls}
     library = {spell.name: SpellSerializer(spell).data for spell in LibrarySpell.objects.filter(name__in=names)}
     found = []
     for row in rows:
@@ -128,6 +138,9 @@ def available(creature):
                 'save_dc': dc or creature.get_spell_save_dc() or 13,
                 'attack_bonus': ATTACK_BONUS.get(row.item.family),
                 'area_size': spell.size,
+                'reach': spell.reach,
+                'scrolls': None,
+                'check_dc': None,
                 'spell_details': library.get(spell.name),
             })
-    return found
+    return found + [{**spell, 'spell_details': library.get(spell['name'])} for spell in scrolls]

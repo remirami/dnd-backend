@@ -713,6 +713,8 @@ class CharacterItem(models.Model):
         max_length=20, blank=True, help_text="The damage type that e.g. Armor of Resistance protects against")
     spent = models.JSONField(
         default=dict, blank=True, help_text="Charges and once-a-day powers used since dawn, see combat/item_charges.py")
+    scroll_spells = models.JSONField(
+        default=list, blank=True, help_text="The spell on each Spell Scroll of the stack, see combat/spell_scrolls.py")
     
     class Meta:
         unique_together = ['character', 'item', 'equipment_slot']

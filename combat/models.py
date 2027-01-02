@@ -2331,6 +2331,10 @@ class CombatParticipant(models.Model):
             parts = [[amount, dtype_name]]
 
         from combat.lasting_spells import away, share_of_bond
+        from combat.supplies import oil_catches_fire
+        oil = 0 if away(self) else oil_catches_fire(self, parts)
+        if oil:
+            parts.append([oil, 'fire'])
         results = [self._resist_damage(part, name) for part, name in parts]
         actual_damage = 0 if away(self) else sum(actual for actual, _ in results)
         self.last_damage_dealt = actual_damage
@@ -2978,6 +2982,11 @@ class CombatParticipant(models.Model):
         if self.character.race and 'gnome' in self.character.race.name.lower():
             return True
         return self._has_character_feature('gnome cunning')
+
+    def resists_being_poisoned(self) -> bool:
+        """Advantage on saves to avoid or end the Poisoned condition."""
+        from combat.lasting_spells import affected_by
+        return self.has_dwarven_resilience() or affected_by(self, 'antitoxin')
 
     def has_dwarven_resilience(self) -> bool:
         """Check if participant has Dwarven Resilience (poison resistance and save advantage)."""

@@ -10,7 +10,7 @@ from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from combat import item_powers, lasting_spells, potions
+from combat import item_powers, lasting_spells, potions, supplies
 from combat.feature_actions import FeatureUse
 from combat.models import CombatAction, CombatParticipant, CombatSession
 from combat.serializers import CombatActionSerializer, CombatParticipantSerializer, CombatSessionSerializer
@@ -254,7 +254,9 @@ class CombatActionMixin:
 
     @action(detail=True, methods=['post'])
     def use_item(self, request, pk=None):
-        """Drink a potion, or give it to an ally within 5 feet, as a Bonus Action"""
+        """Drink a potion or give it to an ally within 5 feet, throw a flask or net, or poison a weapon"""
+        if request.data.get('item_name') in supplies.SUPPLIES:
+            return supplies.use(self.get_object(), request.data)
         return potions.use_potion(self.get_object(), request.data)
 
     @action(detail=True, methods=['post'])

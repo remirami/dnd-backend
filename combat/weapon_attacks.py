@@ -10,7 +10,7 @@ import re
 from rest_framework import status
 from rest_framework.response import Response
 
-from combat import lasting_spells, magic_gear
+from combat import lasting_spells, magic_gear, supplies
 from combat import srd_class_features as class_features
 from combat import srd_class_triggers as class_triggers
 from combat.potions import is_gaseous
@@ -1263,6 +1263,7 @@ class WeaponAttack:
         riders += magic_gear.damage_added(
             self.attacker, self.target, self.equipped_weapon, self.critical, self.roll,
             thrown=not self.is_melee, beheaded=self.beheaded)
+        riders += supplies.poison_added(self.attacker, self.equipped_weapon, self.critical)
         enfeebled = min(lasting_spells.damage_lost(self.attacker), max(0, self.damage_amount - sum(
             amount for amount, _ in self.typed_damage + self.extra_damage)))
         if enfeebled:
@@ -1350,7 +1351,7 @@ class WeaponAttack:
                     rider_adv = True
                 elif c_low == 'charmed' and getattr(self.target, 'has_fey_ancestry', lambda: False)():
                     rider_adv = True
-                elif c_low == 'poisoned' and getattr(self.target, 'has_dwarven_resilience', lambda: False)():
+                elif c_low == 'poisoned' and self.target.resists_being_poisoned():
                     rider_adv = True
             r_roll, r_breakdown = roll_d20(advantage=rider_adv, lucky=getattr(self.target, 'has_lucky_trait', lambda: False)())
             aura_bon = getattr(self.target, 'get_aura_of_protection_bonus', lambda: 0)()

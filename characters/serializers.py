@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from bestiary.serializers import DamageTypeSerializer, LanguageSerializer
-from combat import item_charges
+from combat import item_charges, spell_scrolls, supplies
 from core.srd_content import srd_backgrounds, srd_feats, srd_species
 
 from .models import (
@@ -177,11 +177,21 @@ class CharacterItemSerializer(serializers.ModelSerializer):
     item_details = serializers.SerializerMethodField()
     item_id = serializers.IntegerField(write_only=True)
     charges_left = serializers.SerializerMethodField()
+    scroll_spells = serializers.SerializerMethodField()
+    at_hand = serializers.SerializerMethodField()
 
     class Meta:
         model = CharacterItem
         exclude = ('spent',)
         read_only_fields = ('character', 'chosen_type')
+
+    def get_scroll_spells(self, obj):
+        """The spells chosen for a stack of scrolls so far, or None for other items."""
+        return spell_scrolls.spells_on(obj) if obj.item and obj.item.family == spell_scrolls.FAMILY else None
+
+    def get_at_hand(self, obj):
+        """How many can be used now. Thrown nets come back after the fight."""
+        return supplies.left(obj)
 
     def get_charges_left(self, obj):
         """The charges of a wand and the like, or None for items without them."""
