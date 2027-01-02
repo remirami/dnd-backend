@@ -119,6 +119,13 @@ class CharacterBackground(models.Model):
         return self.get_name_display()
 
 
+class CharacterManager(models.Manager):
+    """The players' own characters, without the copies that fight in a Gauntlet run."""
+
+    def get_queryset(self):
+        return super().get_queryset().filter(is_run_copy=False)
+
+
 class Character(models.Model):
     """Player character"""
     SIZE_CHOICES = [
@@ -195,6 +202,12 @@ class Character(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
+    is_run_copy = models.BooleanField(
+        default=False, help_text="A copy that only exists for a Gauntlet run, with its own equipment")
+
+    objects = CharacterManager()
+    all_objects = models.Manager()
+
     class Meta:
         indexes = [
             models.Index(fields=['user'], name='char_user_idx'),

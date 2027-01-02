@@ -24,6 +24,8 @@ WAVES_UNTIL_REST = 3
 SOLO_BUDGET = 0.5  # one hero has nobody to help them, and is out of the run at 0 hit points
 # The official budgets grow faster than what heroes can take in many fights in a row, so they shrink above level 5
 GENTLE_ABOVE_LEVEL, SMALLER_PER_LEVEL = 5, 1 / 60
+# What heroes find makes larger parties stronger with every wave
+LOOT_COUNTS_AFTER, LOOT_COUNTS_FROM, HARDER_PER_WAVE = 3, 3, 0.03  # waves, heroes, part of the budget
 
 
 def rests_after(wave_number):
@@ -43,6 +45,8 @@ class WaveGenerator:
             part = WAVE_BUDGETS[wave_number - 1]
         else:
             part = 0.9 + 0.1 * (wave_number - len(WAVE_BUDGETS))  # and overtime adds hit points too
+        if len(levels) >= LOOT_COUNTS_FROM:
+            part *= 1 + HARDER_PER_WAVE * max(0, wave_number - LOOT_COUNTS_AFTER)
         part *= 1 - SMALLER_PER_LEVEL * max(0, party_level(levels) - GENTLE_ABOVE_LEVEL)
         return budgets(levels)['moderate'] * part * (SOLO_BUDGET if len(levels) == 1 else 1)
 

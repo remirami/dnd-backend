@@ -43,7 +43,7 @@ class WaveBudgetTests(TestCase):
 
     def test_high_levels_get_a_smaller_part_of_their_budget(self):
         generator = WaveGenerator()
-        self.assertAlmostEqual(generator.budget_for([17] * 4, 10) / budgets([17] * 4)['moderate'], 1.2 * 0.8)
+        self.assertAlmostEqual(generator.budget_for([17] * 4, 10) / budgets([17] * 4)['moderate'], 1.2 * 1.21 * 0.8)
 
 
 class RunTests(TestCase):

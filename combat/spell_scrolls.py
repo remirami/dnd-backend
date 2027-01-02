@@ -41,6 +41,11 @@ def _classes(character):
     return levels
 
 
+def all_spells(level):
+    """The names of all spells of this level."""
+    return [spell['name'] for spell in load_srd_spells() if spell['level'] == level]
+
+
 def readable_spells(character, level):
     """The names of the spells of this level that the character can read from a scroll."""
     own = set(_classes(character))

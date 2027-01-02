@@ -13,7 +13,7 @@ from gauntlet.serializers import (
     GauntletRunSerializer,
     RespiteRequestSerializer,
 )
-from gauntlet.services import recovery
+from gauntlet.services import copies, loot, recovery
 
 logger = logging.getLogger('combat')
 
@@ -60,6 +60,8 @@ class GauntletViewSet(viewsets.ModelViewSet):
 
             from combat.utils import enforce_user_combat_limits
             enforce_user_combat_limits(request.user, auto_delete_oldest=bool(auto_delete_oldest))
+
+            copies.clean_up(request.user)
 
         with transaction.atomic():
             run = GauntletRun.objects.create(
@@ -181,6 +183,49 @@ class GauntletViewSet(viewsets.ModelViewSet):
             })
         except ValueError as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def _change_items(self, request, change):
+        """Do something with a hero's items between two waves. `change` gets the hero and returns what happened."""
+        run = self.get_object()
+        if run.status not in ('respite', 'ready_for_wave'):
+            return Response({"error": "Items can only be changed between waves."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            with transaction.atomic():
+                hero = run.snapshot_heroes.select_for_update(of=('self',)).filter(pk=request.data.get('hero_id')).first()
+                if not hero or not loot.is_copy(hero):
+                    raise loot.LootError("This hero has no items of this run.")
+                message = change(run, hero)
+        except (loot.LootError, TypeError, ValueError) as error:
+            text = str(error) if isinstance(error, loot.LootError) else "That isn't possible."
+            return Response({"error": text}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"message": message, "run": GauntletRunSerializer(self.get_object()).data})
+
+    @action(detail=True, methods=['post'])
+    def choose_loot(self, request, pk=None):
+        """Keep one of the offered items: {"hero_id": 1, "choice": 0}"""
+        return self._change_items(request, lambda run, hero: loot.choose(hero, int(request.data.get('choice'))))
+
+    @action(detail=True, methods=['post'])
+    def change_gear(self, request, pk=None):
+        """
+        Put an item on, put it away or give it to another hero:
+        {"hero_id": 1, "character_item_id": 2, "change": "put_on" | "take_off" | "give", "to_hero_id": 3}
+        """
+        def change(run, hero):
+            row = hero.character.character_items.filter(
+                pk=request.data.get('character_item_id')).select_related('item__weapon', 'item__armor').first()
+            if not row:
+                raise loot.LootError("That item is no longer there.")
+            kind = request.data.get('change')
+            if kind == 'give':
+                other = run.snapshot_heroes.filter(pk=request.data.get('to_hero_id')).first()
+                if not other:
+                    raise loot.LootError("Choose another hero of this run.")
+                return loot.give(hero, row, other)
+            if kind not in ('put_on', 'take_off'):
+                raise loot.LootError("Choose what to do with the item.")
+            return (loot.put_on if kind == 'put_on' else loot.take_off)(hero, row)
+        return self._change_items(request, change)
 
     @action(detail=True, methods=['post'])
     def next_wave(self, request, pk=None):

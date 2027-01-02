@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from characters.models import Character
 from combat.models import CombatSession
-from gauntlet.services import recovery
+from gauntlet.services import copies, loot, recovery
 
 
 class GauntletRun(models.Model):
@@ -86,17 +86,19 @@ class GauntletRun(models.Model):
 
     def add_hero(self, character: Character):
         """
-        Creates a snapshot of the player character for this Gauntlet run.
-        The persistent Character sheet is NEVER modified during the run.
+        Adds a copy of the player's character to this Gauntlet run, rested and with basic equipment.
+        The player's own character is never modified during the run.
         """
         if self.status != 'preparing':
             raise ValueError("Cannot add heroes to a run that has already started.")
 
-        if self.snapshot_heroes.filter(character=character).exists():
+        if self.snapshot_heroes.filter(original=character).exists():
             raise ValueError(f"Character {character.name} is already in this Gauntlet run.")
 
         if self.snapshot_heroes.count() >= 6:
             raise ValueError("Gauntlet party size cannot exceed 6 heroes.")
+
+        original, character = character, copies.copy_for_run(character)
 
         # Resolve stats & HP
         max_hp = 10
@@ -105,7 +107,7 @@ class GauntletRun(models.Model):
 
         if hasattr(character, 'stats') and character.stats:
             max_hp = character.stats.max_hit_points or character.stats.hit_points or 10
-            current_hp = character.stats.hit_points or max_hp
+            current_hp = max_hp
             spell_slots = character.stats.spell_slots or {}
         elif hasattr(character, 'max_hp') and getattr(character, 'max_hp', None):
             max_hp = character.max_hp
@@ -120,6 +122,7 @@ class GauntletRun(models.Model):
         snapshot = GauntletSnapshotHero.objects.create(
             run=self,
             character=character,
+            original=original,
             name=character.name,
             character_class=class_name,
             level=character.level or 1,
@@ -189,6 +192,7 @@ class GauntletRun(models.Model):
         wave_score = (self.current_wave * 500) + (dead_enemies * 150)
         self.score += wave_score
         self.save()
+        loot.offer(self)
         if self.has_full_rest:
             recovery.full_rest(self)
 
@@ -290,7 +294,12 @@ class GauntletSnapshotHero(models.Model):
     Protects original Character records from permadeath or resource depletion.
     """
     run = models.ForeignKey(GauntletRun, on_delete=models.CASCADE, related_name='snapshot_heroes')
-    character = models.ForeignKey(Character, on_delete=models.CASCADE, related_name='gauntlet_snapshots')
+    # The copy that fights, which is deleted some time after the run
+    character = models.ForeignKey(
+        Character, on_delete=models.SET_NULL, null=True, blank=True, related_name='gauntlet_snapshots')
+    original = models.ForeignKey(
+        Character, on_delete=models.SET_NULL, null=True, blank=True, related_name='gauntlet_entries',
+        help_text="The player's own character. Empty for runs from before heroes had run-only equipment")
     name = models.CharField(max_length=100)
     character_class = models.CharField(max_length=50, blank=True)
     level = models.IntegerField(default=1)
@@ -306,6 +315,7 @@ class GauntletSnapshotHero(models.Model):
     spell_slots = models.JSONField(default=dict, blank=True)
     is_alive = models.BooleanField(default=True)
     death_saves = models.JSONField(default=dict, blank=True)
+    loot = models.JSONField(default=list, blank=True, help_text="The items to choose one of, see services/loot.py")
     
     created_at = models.DateTimeField(auto_now_add=True)
 

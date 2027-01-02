@@ -1,8 +1,9 @@
 """
 How the heroes recover between the waves of a Gauntlet.
 
-Hit points and Hit Dice are kept on the run's own copies of the heroes. Spell slots, points and the charges
-of items are spent on the characters themselves, and come back when the run is over.
+Hit points and Hit Dice are kept on the run's heroes. Spell slots, points and the charges of items are spent on
+their characters, which are copies for the run (see copies.py). In runs from before that, these were the players'
+own characters, and get back what they spent when the run is over.
 """
 import random
 
@@ -79,7 +80,8 @@ def full_rest(run):
 def restore_characters(run):
     """Give the characters back the spell slots, points and charges that they spent in the run."""
     for hero in run.snapshot_heroes.select_related('character__stats'):
-        item_charges.dawn(hero.character)
+        if hero.character:
+            item_charges.dawn(hero.character)
         stats = _stats(hero)
         if stats:
             stats.expended_spell_slots = {}

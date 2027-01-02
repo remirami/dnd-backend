@@ -1,9 +1,21 @@
 from rest_framework import serializers
 from characters.models import Character
 from gauntlet.models import GauntletRun, GauntletSnapshotHero
+from gauntlet.services import loot
 
 
 class GauntletSnapshotHeroSerializer(serializers.ModelSerializer):
+    # The player's own character. Runs from before run-only equipment fought with it themselves
+    character_id = serializers.SerializerMethodField()
+    gear = serializers.SerializerMethodField()
+
+    def get_character_id(self, hero):
+        return hero.original_id or hero.character_id
+
+    def get_gear(self, hero):
+        """The hero's items, while they can be changed."""
+        return loot.belongings(hero) if hero.run.status in ('respite', 'ready_for_wave') else []
+
     class Meta:
         model = GauntletSnapshotHero
         fields = [
@@ -20,6 +32,8 @@ class GauntletSnapshotHeroSerializer(serializers.ModelSerializer):
             'hit_die_type',
             'spell_slots',
             'is_alive',
+            'loot',
+            'gear',
             'death_saves',
             'created_at',
         ]
