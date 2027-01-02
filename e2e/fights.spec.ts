@@ -140,14 +140,14 @@ test('a login lasts longer than its 15-minute token', async ({ page, problems })
 test('a new character is only offered SRD 5.2 species and backgrounds', async ({ page }) => {
   await page.addInitScript((value) => localStorage.setItem('token', value), data().token);
   await page.goto('/characters/create');
-  const choices = async (label: RegExp) => {
+  // Waits for the choices, which the page loads after it opens
+  const expectChoices = async (label: RegExp, names: string[]) => {
     await page.getByRole('combobox').filter({ hasText: label }).click();
-    const names = await page.getByRole('option').allTextContents();
+    await expect(page.getByRole('option')).toHaveText(names);
     await page.keyboard.press('Escape');
-    return names.map((name) => name.trim());
   };
-  expect(await choices(/Select a species/i)).toEqual(['Orc (2024)']);
-  expect(await choices(/Select a background/i)).toEqual(['None', 'Sage']);
+  await expectChoices(/Select a species/i, ['Orc (2024)']);
+  await expectChoices(/Select a background/i, ['None', 'Sage']);
 });
 
 test("a Brown Bear's claw knocks the hero prone, and the page shows it", async ({ page, startFight }) => {
@@ -456,6 +456,29 @@ test('a fighter casts Fireball from a wand, and paralyzes with another', async (
   await page.getByRole('button', { name: /Paralyze/ }).click();
   await expect.poll(async () => (await fight.actions()).some((a) => /aims their Wand of Paralysis: Ogre/.test(a.description))).toBe(true);
   await expect(page.getByRole('button', { name: /Paralyze.*6\/7/ })).toBeDisabled();  // the action is used
+});
+
+test('a wizard reads a scroll, and throws fire and a net', async ({ page, startFight }) => {
+  const fight = await startFight('Ogre', data().alchemist);
+  await fight.letMonsterComeClose();
+  const ogre = page.getByText('Ogre', { exact: true }).last().locator('xpath=../../..');  // the token on the grid
+  await page.getByRole('button', { name: /Spellbook/ }).first().click();
+  const { scrolls } = (await fight.heroState()).item_spells[0];
+  await page.getByRole('region', { name: 'Spell Scroll (Level 3)' }).getByRole('button', { name: /Fireball \d scrolls/ }).click();
+  await expect(page.getByText('Casting it uses up the scroll.')).toBeVisible();
+  await page.getByRole('button', { name: /Aim SPHERE/ }).click();
+  await ogre.hover();
+  await ogre.click();
+  const logged = (text: RegExp) => async () => (await fight.actions()).some((a) => text.test(a.description));
+  await expect.poll(logged(/DC 15/)).toBe(true);
+  expect((await fight.heroState()).item_spells[0].scrolls).toBe(scrolls - 1);
+
+  for (const [name, text] of [["Alchemist's Fire", /throws a flask of Alchemist's Fire at Ogre/], ['Net', /throws a net at Ogre/]] as const) {
+    await fight.endTurn();
+    await page.getByRole('button', { name: /Consumables/ }).click();
+    await page.getByRole('button', { name: `Throw ${name}` }).click();
+    await expect.poll(logged(text)).toBe(true);
+  }
 });
 
 test('the setup page suggests a fight, rates it and starts it', async ({ page, playwright }) => {

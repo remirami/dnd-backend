@@ -377,7 +377,8 @@ def unequip_item(character, char_item_or_item):
             existing.quantity += total_qty
             existing.chosen_type = existing.chosen_type or ci.chosen_type
             existing.spent = {**existing.spent, **ci.spent}  # or putting a wand away would refill it
-            existing.save(update_fields=['quantity', 'chosen_type', 'spent'])
+            existing.scroll_spells = [*existing.scroll_spells, *ci.scroll_spells]
+            existing.save(update_fields=['quantity', 'chosen_type', 'spent', 'scroll_spells'])
             ci.delete()
         else:
             ci.quantity = total_qty

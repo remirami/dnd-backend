@@ -124,15 +124,18 @@ def takes_staggered(target):
     return True
 
 
-def roll_save(target, ability, dc, magic=False):
-    """Whether the target makes its saving throw, and a note for the log. `magic`: it's against a spell."""
+def roll_save(target, ability, dc, magic=False, helped=False):
+    """
+    Whether the target makes its saving throw, and a note for the log. `magic`: it's against a spell.
+    `helped`: something else gives advantage on this one.
+    """
     from combat.condition_effects import is_auto_fail_save
     if is_auto_fail_save(target, ability):
         return False, f'automatically failed the {ability} save'
     from combat.lasting_spells import save_hindered
     from combat.srd_class_triggers import rescue_save, save_advantage
     hindered = takes_staggered(target) or save_hindered(target, ability)
-    helped = save_advantage(target, ability, magic=magic)
+    helped = helped or save_advantage(target, ability, magic=magic)
     roll, _ = roll_d20(
         advantage=helped and not hindered, disadvantage=hindered and not helped, lucky=target.has_lucky_trait())
     other = target.get_aura_of_protection_bonus() + target.get_magic_item_bonuses().get('to_saves', 0)

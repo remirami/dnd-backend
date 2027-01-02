@@ -1799,6 +1799,30 @@ class CharacterViewSet(viewsets.ModelViewSet):
         owned.save(update_fields=['chosen_type'])
         return Response({"message": f"{owned.item.name} now protects against {damage_type}", "chosen_type": damage_type})
 
+    @action(detail=True, methods=['get', 'post'], url_path='scroll_spells')
+    def scroll_spells(self, request, pk=None):
+        """
+        GET ?character_item_id=<int>: the spells that the character can put on this Spell Scroll.
+        POST { "character_item_id": <int>, "spell": "Fireball" }: put one on a scroll that has none yet.
+        """
+        from combat import spell_scrolls
+        character = self.get_object()
+        wanted = (request.query_params if request.method == 'GET' else request.data).get('character_item_id')
+        owned = character.character_items.filter(
+            pk=wanted if str(wanted).isdigit() else None, item__family=spell_scrolls.FAMILY).select_related('item').first()
+        if not owned:
+            return Response({"error": "Scroll not found in character's inventory"}, status=status.HTTP_404_NOT_FOUND)
+        if request.method == 'GET':
+            spells = spell_scrolls.readable_spells(character, spell_scrolls.level_of(owned.item))
+            return Response({"spells": spells})
+        if character.combat_participations.filter(combat_session__status='active', is_active=True).exists():
+            return Response({"error": "This can't be changed during a fight"}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            spell = spell_scrolls.choose(character, owned, request.data.get('spell'))
+        except ValueError as problem:
+            return Response({"error": str(problem)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"message": f"The scroll now holds {spell}", "scroll_spells": spell_scrolls.spells_on(owned)})
+
     @action(detail=True, methods=['post'], url_path='remove_item')
     def remove_item(self, request, pk=None):
         """Remove an item from character's inventory"""

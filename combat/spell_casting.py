@@ -180,6 +180,7 @@ class SpellCast:
             self._check_cover,
             self._check_features,
             self._offer_counterspell,
+            self._read_scroll,
             self._cast_special_spell,
         ):
             response = step()
@@ -333,6 +334,8 @@ class SpellCast:
             self.is_bonus_action = lasting_spells.repeatable_spell(self.caster)['cost'] == 'bonus'
         elif self.item and self.item.size:  # such as the Wand of Fear, with a bigger cone
             self.rule_def = {**self.rule_def, 'range': re.sub(r'\d+', str(self.item.size), self.rule_def['range'], count=1)}
+        elif self.item and self.item.reach:
+            self.rule_def = {**self.rule_def, 'range': f'{self.item.reach} feet', 'target_range': f'{self.item.reach} feet'}
         self.free_action = self.repeating and lasting_spells.repeatable_spell(self.caster)['cost'] == 'free'
 
     def _check_action(self):
@@ -653,7 +656,9 @@ class SpellCast:
                 if is_countered:
                     # The spell fails and the action is wasted, but the slot isn't expended. Charges are.
                     if self.item:
-                        self._spend_slot()
+                        fate = self.item.interrupt()
+                        if fate:
+                            lasting_spells._log(self.session, self.caster, fate)
                     if self.caster.participant_type == 'enemy':
                         self.caster.use_enemy_spell(self.spell_name)
                     if self.is_bonus_action:
@@ -681,6 +686,22 @@ class SpellCast:
                     }, status=status.HTTP_200_OK)
             except CombatParticipant.DoesNotExist:
                 pass
+
+    def _read_scroll(self):
+        """A spell of a higher level than the reader can cast takes an ability check"""
+        text = self.item.misread() if self.item and not self.repeating else None
+        if not text:
+            return None
+        if self.is_bonus_action:
+            self.caster.bonus_action_used = True
+        else:
+            self.caster.action_used = True
+            self.caster.attacks_remaining = 0
+        self.caster.save(update_fields=['bonus_action_used', 'action_used', 'attacks_remaining'])
+        CombatAction.objects.create(
+            combat_session=self.session, actor=self.caster, action_type='spell', attack_name=self.spell_name, hit=False,
+            round_number=self.session.current_round, turn_number=self.session.current_turn_index, description=text)
+        return Response({"fizzled": True, "message": text})
 
     def _dispel_magic(self):
         """Dispel Magic ends spells instead of having an effect of its own"""
@@ -1510,6 +1531,8 @@ class SpellOnTarget:
         if ('fear' in self.cast.clean_spell_name or 'fright' in self.cast.clean_spell_name) and getattr(self.target, 'has_brave_trait', lambda: False)():
             target_save_adv = True
         if (self.cast.spell_damage_type == 'poison' or 'poison' in self.cast.clean_spell_name) and getattr(self.target, 'has_dwarven_resilience', lambda: False)():
+            target_save_adv = True
+        if (self.cast.rule_def.get('condition') or '').lower() == 'poisoned' and self.target.resists_being_poisoned():
             target_save_adv = True
         if self.cast.save_type.upper() in ['WIS'] and hasattr(self.target, 'has_buff') and self.target.has_buff('beacon of hope'):
             target_save_adv = True

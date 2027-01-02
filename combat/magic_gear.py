@@ -94,6 +94,7 @@ EFFECTS = {
     'Trident of Fish Command': 'Spend a charge to cast Dominate Beast (DC 15)',
     'Wand of Binding': 'Spend charges to cast Hold Person or Hold Monster (DC 17)',
     'Wand of Fear': 'Spend charges to cast Command, or Fear in a 60-foot cone (DC 15)',
+    'Necklace of Fireballs': "Throw 1 to 5 beads up to 60 ft: a Fireball of level 3 to 7 (DC 15). Beads don't come back",
     'Wand of Fireballs': 'Spend 1 to 3 charges to cast Fireball at level 3 to 5 (DC 15)',
     'Wand of Lightning Bolts': 'Spend 1 to 3 charges to cast Lightning Bolt at level 3 to 5 (DC 15)',
     'Wand of Magic Missiles': 'Spend 1 to 3 charges to cast Magic Missile at level 1 to 3',

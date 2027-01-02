@@ -119,6 +119,9 @@ wand_bearer = srd_hero('Tough Wanda', 'fighter', strength=10)
 for name, slot in (('Wand of Fireballs', 'main_hand'), ('Wand of Paralysis', 'off_hand')):
     CharacterItem.objects.create(
         character=wand_bearer, item=Item.objects.get(name=name), is_equipped=True, is_attuned=True, equipment_slot=slot)
+alchemist = srd_hero('Tough Alma', 'wizard', intelligence=16)
+for name, more in (('Spell Scroll (Level 3)', {'scroll_spells': ['Fireball'] * 9}), ("Alchemist's Fire", {}), ('Net', {})):
+    CharacterItem.objects.create(character=alchemist, item=Item.objects.get(name=name), quantity=9, **more)
 shortsword = Weapon.objects.get(name='Shortsword')
 CharacterItem.objects.create(character=rogue, item=shortsword, is_equipped=True, equipment_slot='main_hand')
 
@@ -140,6 +143,7 @@ CharacterStats.objects.create(character=planned_hero, hit_points=30, max_hit_poi
     'drinker': drinker.pk,
     'swordsman': swordsman.pk,
     'wandBearer': wand_bearer.pk,
+    'alchemist': alchemist.pk,
     'monk': monk.pk,
     'monsters': dict(Enemy.objects.values_list('name', 'pk')),
 }))
